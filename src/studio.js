@@ -62,7 +62,7 @@ export function openLive() {
 }
 
 /* ---------- ملف Excel ---------- */
-export function saveBook() { if (!S.m.uid) { S.m.uid = 'u' + Math.random().toString(36).slice(2, 10); X.keep(); } X.down(fname(S.m.name) + '.xlsx', book(S.m), XT); }
+export function saveBook() { if (!S.m.uid) { S.m.uid = 'u' + Math.random().toString(36).slice(2, 10); X.keep(); } X.down(fname(S.m.name) + '.xlsx', book(S.m, X.extra ? X.extra() : []), XT); }
 export { isBook };
 export function readBook(name, sheets) {
   const B0 = baseOf(sheets); let B = null; try { B = B0 && X.sane(P.clone(B0)); if (B && B0) { B.id = B0.id; B.uid = B0.uid; } } catch { B = null; } const q = { name, own: !!B }; const E = blank(); E.name = name.replace(/\.xlsx$/i, ''); if (B && B.uid && B.uid === S.m.uid) q.cur = applyBook(sheets, B, P.clone(S.m)); q.alone = B ? applyBook(sheets, B, P.clone(B)) : applyBook(sheets, E, P.clone(E), true); if (!B) q.alone.m.id = 'own'; S.ui.bk = q; S.ui.P = null; S.ui.sheets = null;

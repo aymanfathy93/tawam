@@ -64,7 +64,7 @@ const jobRow = (n, j, i, m) => JCOL.map(c => c.k === 'code' ? `${n.id}#${i + 1}`
 const initRow = (n, z, i, m) => ICOL.map(c => c.k === 'code' ? `${n.id}#${i + 1}` : c.k === 'place' ? label(n, m) : enc(c, z[c.k], m));
 const linkRow = (l, m) => LCOL.map(c => c.ty === 'code' ? l.id : c.k === 'st' ? (l.st == null ? '' : ((order(m.nodes.find(n => n.id === l.b) || { p: { stations: [] } })[l.st] || {}).name || '')) : c.k === 'qty' ? (l.qty || 1) : enc(c, l[c.k], m));
 
-export function book(m) {
+export function book(m, extra = []) {
   const S = [], add = (name, cols, rows, o = {}) => S.push({ name, rows: [cols.map(c => c.h), ...rows], widths: cols.map(c => c.w), lists: cols.map(c => c.list || (OPT[c.ty] ? OPT[c.ty].map(q => q[1]) : null)), ...o });
   S.push({ name: 'الموديل', rows: [['الإعداد', 'القيمة', 'الوحدة'], ...SET.map(([k, n, u]) => [n, setGet(m, k) ?? '', u])], widths: [30, 40, 14] });
   add(NODE.lines.name, NODE.lines.cols, m.nodes.filter(NODE.lines.pick).map(n => rowOf(n, NODE.lines, m)));
@@ -76,7 +76,7 @@ export function book(m) {
   add('الأصناف', TCOL, Object.entries({ ...TYPES, ...m.types }).map(([k, v]) => [k, ...v]));
   add(NODE.decor.name, NODE.decor.cols, m.nodes.filter(NODE.decor.pick).map(n => rowOf(n, NODE.decor, m)));
   const assets = Object.values(ASSETS).map(a => a.ar), J = JSON.stringify({ v: 1, model: m }), P = []; for (let i = 0; i < J.length; i += 30000) P.push([J.slice(i, i + 30000)]);
-  S.push({ name: '_lists', rows: [['النوع'], ...assets.map(a => [a])], widths: [30], hidden: 'hidden' }, { name: HID, rows: [['بيانات البرنامج، متتعدلش'], ...P], widths: [30], hidden: 'veryHidden' });
+  S.push(...extra, { name: '_lists', rows: [['النوع'], ...assets.map(a => [a])], widths: [30], hidden: 'hidden' }, { name: HID, rows: [['بيانات البرنامج، متتعدلش'], ...P], widths: [30], hidden: 'veryHidden' });
   return xlsx(S, { asset: `'_lists'!$A$2:$A$${assets.length + 1}` });
 }
 

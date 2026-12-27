@@ -1,6 +1,6 @@
 // صفحة المشاريع: بحث وفتح ونسخ وأرشيف. نفس الصفحة على الحساب وعلى المتصفح
 import { esc, ea } from './charts.js'; import { stamp } from './models.js';
-export const KINDS = { sim: ['محاكاة', 'Simulation'], operations: ['العمليات', 'Operations'], targets: ['المستهدف', 'Targets'], balance: ['توزيع', 'Balance'], flow: ['خريطة التدفق', 'Flow chart'], wbs: ['تفصيل الشغل', 'Work breakdown'], instructions: ['تعليمات العمل', 'Work instructions'], reports: ['تقارير', 'Reports'], workbook: ['ملف Excel', 'Excel file'] };
+export const KINDS = { sim: ['محاكاة', 'Simulation'], operations: ['العمليات', 'Operations'], targets: ['المستهدف', 'Targets'], balance: ['توازن الخط', 'Line balance'], flow: ['خريطة التدفق', 'Flow chart'], wbs: ['تقسيم الشغل', 'Work breakdown'], instructions: ['تعليمات التشغيل', 'Work instructions'], reports: ['تقارير', 'Reports'], workbook: ['ملف Excel', 'Excel file'] };
 // صورة صغيرة للكارت
 export function small(V) { try { const s = V.shot(360, 200, true, .6); return s.length < 90000 ? s : ''; } catch (e) { console.warn(e); return ''; } }
 const pic = s => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s || '') ? s : '';
