@@ -1,0 +1,39 @@
+// صفحة المشاريع: بحث وفتح ونسخ وأرشيف. نفس الصفحة على الحساب وعلى المتصفح
+import { esc, ea } from './charts.js'; import { stamp } from './models.js';
+export const KINDS = { sim: ['محاكاة', 'Simulation'], operations: ['العمليات', 'Operations'], targets: ['المستهدف', 'Targets'], balance: ['توزيع', 'Balance'], flow: ['خريطة التدفق', 'Flow chart'], wbs: ['تفصيل الشغل', 'Work breakdown'], instructions: ['تعليمات العمل', 'Work instructions'], reports: ['تقارير', 'Reports'], workbook: ['ملف Excel', 'Excel file'] };
+// صورة صغيرة للكارت
+export function small(V) { try { const s = V.shot(360, 200, true, .6); return s.length < 90000 ? s : ''; } catch (e) { console.warn(e); return ''; } }
+const pic = s => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s || '') ? s : '';
+const nz = s => String(s || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[ً-ْـ]/g, '');
+export function projectsPage(C) {
+  let root, q = '', f = 'all', first = true; const t = (a, b) => C.t(a, b), st = () => C.store(), item = id => st().items.find(x => x.id === id);
+  const FL = () => [['all', t('الكل', 'All')], ...(st().kind === 'cloud' ? [['mine', t('بتاعتي', 'Mine')], ['oth', t('مشاريع غيري', 'Shared')]] : []), ['arc', t('الأرشيف', 'Archive')]];
+  function list() { const w = nz(q).split(/\s+/).filter(Boolean); return st().items.filter(x => (f === 'arc' ? x.archived : !x.archived) && (f !== 'mine' || x.mine) && (f !== 'oth' || !x.mine)).filter(x => { const s = nz([x.name, x.owner, x.info.note, x.info.line, x.info.product].join(' ')); return w.every(k => s.includes(k)); }); }
+  function card(x) {
+    const c = st().kind === 'cloud', on = C.S.doc.id === x.id, k = [...new Set((x.parts || []).map(p => p.kind))].filter(p => KINDS[p]), p = pic(x.info.thumb), sub = [x.info.line, x.info.product].filter(Boolean).join('، '), B = (a, n, s = '') => `<button class="bt s${s}" data-pj="${a}:${ea(x.id)}">${n}</button>`;
+    return `<article class="pj${on ? ' on' : ''}"><button class="pjp" data-pj="open:${ea(x.id)}" aria-label="${ea(x.name)}">${p ? `<img src="${p}" alt="">` : '<svg viewBox="0 0 120 66"><path d="M8 46h104" stroke="#c3ccc8" stroke-width="5" stroke-linecap="round"/><path d="M20 24h18v18H20zM51 24h18v18H51zM82 24h18v18H82z" fill="#d9dfdc"/></svg>'}</button><div class="pjb"><h3><button data-pj="open:${ea(x.id)}">${esc(x.name)}</button></h3>${sub ? `<p>${esc(sub)}</p>` : ''}${x.info.note ? `<p class="mu">${esc(x.info.note)}</p>` : ''}<div class="pjt">${k.map(p => `<span>${t(...KINDS[p])}</span>`).join('')}${x.original ? `<span class="w">${t('أصلي محمي', 'Protected')}</span>` : ''}${c && !x.edit ? `<span class="w">${t('عرض بس', 'View only')}</span>` : ''}</div><p class="mu pjw">${c && !x.mine ? `${esc(x.owner)}، ` : ''}${stamp(x.at, C.S.en)}${c && x.by && x.by !== x.owner ? ` ${t('حفظه', 'by')} ${esc(x.by)}` : ''}</p><div class="rw">${x.edit && !x.original ? B('info', t('البيانات', 'Details')) : ''}${st().canAdd ? B('dup', t('انسخ', 'Copy')) : ''}${x.edit && !x.original ? B('arc', x.archived ? t('رجعه', 'Restore') : t('أرشيف', 'Archive')) : ''}${x.archived && x.own && !x.original ? B('del', t('امسح', 'Delete'), ' dl2') : ''}${st().admin ? B('org', x.original ? t('شيل الحماية', 'Unprotect') : t('احميه', 'Protect')) : ''}</div></div></article>`;
+  }
+  function body() { const L = list(); root.querySelector('#pjl').innerHTML = L.map(card).join('') || `<p class="none">${q ? t('مفيش مشروع بالاسم ده.', 'No project matches.') : f === 'arc' ? t('الأرشيف فاضي.', 'The archive is empty.') : t('لسه مفيش مشاريع. اعمل واحد جديد أو هات من ملف.', 'No projects yet. Make a new one or bring one from a file.')}</p>`; root.querySelectorAll('[data-pf]').forEach(b => b.classList.toggle('on', b.dataset.pf === f)); }
+  function draw() { root.innerHTML = `<div class="pjh"><input type="text" id="pjq" placeholder="${t('ابحث في المشاريع', 'Search projects')}" value="${ea(q)}"><div class="chs">${FL().map(([k, n]) => `<button data-pf="${k}">${n}</button>`).join('')}</div><span class="sp"></span>${st().canAdd ? `<button class="bt" data-pj="file:">${t('هات من ملف', 'Bring from a file')}</button>` : ''}<button class="bt" data-pj="all:">${t('نزل الكل', 'Download all')}</button>${st().canAdd ? `<button class="bt p" data-pj="new:">${t('مشروع جديد', 'New project')}</button>` : ''}</div><div id="pjl"></div>`; body(); }
+  const form = x => `<label class="rf"><span>${t('اسم المشروع', 'Project name')}</span><input type="text" data-dv="1" maxlength="110" value="${ea(x.name)}"></label>${[['line', t('الخط أو المصنع', 'Line or factory')], ['product', t('المنتج', 'Product')], ['note', t('ملاحظة', 'Note')]].map(([k, n]) => `<label class="rf"><span>${n}</span><input type="text" data-i="${k}" maxlength="300" value="${ea((x.info || {})[k] || '')}"></label>`).join('')}`, read = v => Object.fromEntries(['line', 'product', 'note'].map(k => [k, v.el.querySelector(`[data-i="${k}"]`).value.trim()]).filter(x => x[1]));
+  const ask = (title, x, ok) => C.dlg({ title, body: form(x), bts: [['ok', ok, 1], ['', t('إلغاء', 'Cancel')]] }).then(v => v && v.v.trim() ? { name: v.v.trim(), info: read(v) } : null);
+  const sync = (id, d) => { if (C.S.doc.id !== id) return; Object.assign(C.S.doc, d); if (d.name) { C.S.m.name = d.name; if (!C.S.sel) C.insp(); } C.docUi(); };
+  async function act(k, id) {
+    const x = item(id), s = st(); if (k === 'open') return C.open(id); if (k === 'file') return C.pickFile(); if (k === 'all') return C.saveAll();
+    try {
+      if (k === 'new') { const v = await ask(t('مشروع جديد', 'New project'), { name: C.free(t('مشروع جديد', 'New project')) }, t('اعمله', 'Create')); if (v) await C.fresh(v); return; } if (!x) return;
+      if (k === 'info') { const v = await ask(t('بيانات المشروع', 'Project details'), x, t('احفظ', 'Save')); if (!v) return; const n = C.free(v.name, id), i = { ...v.info, ...(x.info.thumb ? { thumb: x.info.thumb } : {}) }; await s.meta(id, n, i); sync(id, { name: n, info: i }); }
+      if (k === 'dup') { const v = await C.dlg({ title: t('نسخة من المشروع', 'Copy the project'), body: `<label class="rf"><span>${t('الاسم', 'Name')}</span><input type="text" data-dv="1" maxlength="110" value="${ea(C.free(x.name))}"></label>`, bts: [['ok', t('انسخ', 'Copy'), 1], ['', t('إلغاء', 'Cancel')]] }); if (v && v.v.trim()) await s.copy(id, C.free(v.v.trim())); }
+      if (k === 'arc') { await s.archive(id, !x.archived); C.toast(x.archived ? t('رجع للمشاريع', 'Restored') : t('راح الأرشيف', 'Archived')); }
+      if (k === 'org') { await s.protect(id, !x.original); sync(id, { original: !x.original }); }
+      if (k === 'del') { const y = await C.dlg({ title: t('تمسح المشروع ده؟', 'Delete this project?'), body: `<p><b>${esc(x.name)}</b>: ${t('المسح نهائي لكل بياناته ومالوش رجوع.', 'all its data is deleted for good.')}</p>`, bts: [['yes', t('امسح', 'Delete'), 2], ['', t('إلغاء', 'Cancel')]] }); if (!y || !y.k) return; await s.remove(id); if (C.S.doc.id === id) C.gone(); }
+    } catch (e) { C.toast(C.why(e)); } await again();
+  }
+  async function again() { try { await st().refresh(); } catch (e) { C.toast(C.why(e)); } C.picker(); body(); }
+  return {
+    async show(el) {
+      if (!root) { root = el; root.addEventListener('input', e => { if (e.target.id === 'pjq') { q = e.target.value; body(); } }); root.addEventListener('click', e => { const b = e.target.closest('[data-pj],[data-pf]'); if (!b) return; e.stopPropagation(); if (b.dataset.pf) { f = b.dataset.pf; return body(); } const [k, id] = b.dataset.pj.split(':'); act(k, id); }); }
+      const D = C.S.doc; if (st().kind === 'local' && D.id && D.thumbed !== C.S.m.saved) { D.thumbed = C.S.m.saved; const x = item(D.id), s = C.thumb(); if (x && s) await st().meta(D.id, x.name, { ...x.info, thumb: s }).catch(() => { }); } draw(); if (first && st().kind === 'cloud') { first = false; return; } first = false; await again();
+    },
+  };
+}

@@ -1,0 +1,1 @@
+{"name":"tawam","private":true,"type":"module","dependencies":{"three":"0.170","esbuild":"*","fflate":"*","@fontsource-variable/alexandria":"*","@supabase/supabase-js":"2"}}

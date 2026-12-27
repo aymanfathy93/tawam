@@ -1,0 +1,2 @@
+import { experiment } from './engine.js'; import { auto } from './analysis.js';
+self.onmessage = e => { const { id, cmd, m, R, o } = e.data; try { if (cmd === 'run') self.postMessage({ id, r: experiment(m, { ...o, log: true }) }); else if (cmd === 'auto') self.postMessage({ id, r: auto(m, R, { ...o, say: (p, s) => self.postMessage({ id, p, s }) }) }); } catch (x) { self.postMessage({ id, err: String(x && x.message || x) }); } };

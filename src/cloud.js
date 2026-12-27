@@ -1,0 +1,84 @@
+// الدخول وحفظ الموديلات على قاعدة البيانات. الصلاحيات كلها بتتراجع هناك، والصفحة بتعرض بس
+import { createClient } from '@supabase/supabase-js';
+import { URL0, KEY0 } from './config.js';
+import { esc, ea } from './charts.js';
+import { dlg } from './models.js';
+export const sb = createClient(URL0, KEY0, { auth: { storageKey: 'tawam-login', autoRefreshToken: true, persistSession: true, detectSessionInUrl: false } });
+export const mail = no => `u${no}@tawam.invalid`;
+const digits = s => String(s || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
+const EN = () => { try { return localStorage.getItem('fs-en') === '1'; } catch { return false; } }, t = (a, b) => EN() ? b : a, $ = s => document.querySelector(s);
+const isNet = e => !!e && (/fetch|network|load failed|timeout|abort/i.test(String(e.message || e)) || e.name === 'AuthRetryableFetchError') && !(e.status >= 400);
+const err = (code, o) => Object.assign(new Error(code), { code }, o);
+function fromDb(e) { const m = String(e.message || ''); if (isNet(e)) return err('net'); if (/stale_part/.test(m) || (e.code === '23505' && /project_parts/.test(m))) return err('stale'); if (/protected_project/.test(m)) return err('protected'); if (e.code === '42501' || e.status === 403) return err('denied'); if (e.code === '23514') return err('big'); if (e.code === 'PGRST301' || e.code === 'PGRST303' || e.status === 401) return err('out'); console.error(e); return err('other'); }
+// نداء خدمة الحسابات
+export async function call(body) {
+  const { data: { session } } = await sb.auth.getSession(); let r; try { r = await fetch(`${URL0}/functions/v1/account`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: KEY0, ...(session ? { Authorization: 'Bearer ' + session.access_token } : {}) }, body: JSON.stringify(body) }); } catch { throw err('net'); }
+  let q = null; try { q = await r.json(); } catch { } if (!r.ok || !q || q.error) throw err((q && q.error) || 'server'); return q;
+}
+const SAY = { net: ['مش قادر أوصل لقاعدة البيانات. غالبا الشبكة دي قافلاها، جرب من نت الموبايل', 'Cannot reach the database. This network may be blocking it, try mobile data'], bad_code: ['الكود غلط أو اتستخدم أو مدته خلصت', 'The code is wrong, already used or expired'], weak: ['الباسورد ضعيف: 10 خانات على الأقل، فيهم حروف وأرقام، ومن غير رقم المستخدم', 'Weak password: at least 10 characters with letters and numbers, without your user number'], bad_number: ['رقم المستخدم أرقام بس', 'The user number is digits only'], bad_old: ['الباسورد الحالي غلط', 'The current password is wrong'], login: ['الرقم أو الباسورد غلط', 'Wrong number or password'], off: ['الحساب ده موقوف. كلم مدير النظام', 'This account is disabled. Contact the administrator'], many: ['محاولات كتير. استنى دقايق وجرب تاني', 'Too many attempts. Wait a few minutes'], same: ['الباسوردين مش زي بعض', 'The passwords do not match'], empty: ['كمل الخانات', 'Fill in all the boxes'], no_login: ['الدخول انتهى. ادخل تاني', 'You were signed out. Sign in again'], exists: ['الرقم ده موجود قبل كده', 'This number already exists'], admin_only: ['دي للأدمن بس', 'Administrator only'], inactive: ['شغل الحساب الأول', 'Enable the account first'] };
+export const say = c => t(...(SAY[c] || ['حصلت مشكلة، جرب تاني', 'Something went wrong, try again']));
+const weak = (p, no) => p.length < 10 || p.length > 72 || !/\p{L}/u.test(p) || !/\p{N}/u.test(p) || p.includes(no) || new Set(p).size < 5;
+
+/* ---------- الدخول ---------- */
+export async function ping() { const c = new AbortController(), k = setTimeout(() => c.abort(), 9000); try { const r = await fetch(`${URL0}/auth/v1/health`, { headers: { apikey: KEY0 }, signal: c.signal, cache: 'no-store' }); return r.ok; } catch { return false; } finally { clearTimeout(k); } }
+async function signIn(no, pw) { const { error } = await sb.auth.signInWithPassword({ email: mail(no), password: pw }); if (!error) return; if (isNet(error)) throw err('net'); if (error.code === 'user_banned') throw err('off'); if (error.status === 429) throw err('many'); if (error.code === 'invalid_credentials' || error.status === 400) throw err('login'); console.error(error); throw err('server'); }
+async function whoami() { const { data: { session } } = await sb.auth.getSession(); if (!session) return null; const { data, error } = await sb.from('members').select('id,no,name,role,scope,can_create').eq('id', session.user.id).maybeSingle(); if (error) { const e = fromDb(error); if (e.code === 'net') throw e; await sb.auth.signOut({ scope: 'local' }); return null; } if (!data) { await sb.auth.signOut({ scope: 'local' }); return null; } return data; }
+const LOGO = '<svg viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="8" fill="#1b2226"/><path d="M6 21h20" stroke="#f2b705" stroke-width="3" stroke-linecap="round"/><circle cx="9.5" cy="25" r="1.7" fill="#f2b705"/><circle cx="16" cy="25" r="1.7" fill="#f2b705"/><circle cx="22.5" cy="25" r="1.7" fill="#f2b705"/><rect x="8" y="8" width="10" height="10.5" rx="2" fill="#fff"/><circle cx="13" cy="13.6" r="2.7" fill="#d9480f"/><path d="M21 9v8M24.5 12v5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
+export function gate() {
+  document.documentElement.lang = EN() ? 'en' : 'ar'; document.documentElement.dir = EN() ? 'ltr' : 'rtl'; const g = document.createElement('div'); g.id = 'gate'; document.body.append(g);
+  let first = location.hash === '#start', no0 = '', msg = '', net = null;
+  const F = (id, l, ty, ac, v = '') => `<label class="rf"><span>${l}</span><input id="${id}" type="${ty}" autocomplete="${ac}" value="${ea(v)}"${id === 'g-no' ? ' inputmode="numeric" maxlength="12"' : ' maxlength="72"'}${id === 'g-code' ? ' spellcheck="false" autocapitalize="characters"' : ''} dir="ltr"></label>`;
+  const netUi = () => { const e = $('#g-net'); if (e) { e.className = net == null ? '' : net ? 'ok' : 'no'; e.textContent = net == null ? t('بجرب الاتصال', 'Checking the connection') : net ? t('الاتصال بقاعدة البيانات شغال', 'Database connection works') : t('الاتصال بقاعدة البيانات مقفول من الشبكة دي', 'This network cannot reach the database'); } }, test = async () => { net = null; netUi(); net = await ping(); netUi(); };
+  return new Promise(done => {
+    const show = () => { g.innerHTML = `<form class="gc" novalidate><div class="gb">${LOGO}<b>${t('توأم', 'Tawam')}</b></div>${F('g-no', t('رقم المستخدم', 'User number'), 'text', 'username', no0)}${first ? F('g-code', t('كود أول مرة', 'First-time code'), 'text', 'one-time-code') + F('g-pw', t('اختار باسورد جديد', 'Choose a new password'), 'password', 'new-password') + F('g-pw2', t('اكتبه تاني', 'Type it again'), 'password', 'new-password') + `<p class="mu gh">${t('10 خانات على الأقل، فيهم حروف وأرقام', 'At least 10 characters with letters and numbers')}</p>` : F('g-pw', t('الباسورد', 'Password'), 'password', 'current-password')}<div id="g-msg" role="alert">${esc(msg)}</div><button class="bt p" id="g-go" type="submit">${first ? t('احفظ الباسورد وادخل', 'Save password and sign in') : t('ادخل', 'Sign in')}</button><button type="button" class="gl" id="g-sw">${first ? t('عندي باسورد', 'I have a password') : t('أول مرة أو معايا كود', 'First time, or I have a code')}</button><button type="button" id="g-net" title="${t('جرب تاني', 'Try again')}"></button></form>`; netUi(); $('#g-sw').onclick = () => { no0 = digits($('#g-no').value); first = !first; msg = ''; show(); }; $('#g-net').onclick = test; const e = $(no0 ? (first ? '#g-code' : '#g-pw') : '#g-no'); e && e.focus(); };
+    g.addEventListener('submit', async e => {
+      e.preventDefault(); const b = $('#g-go'), M = s => { msg = s; $('#g-msg').textContent = s; }, no = digits($('#g-no').value), pw = $('#g-pw').value; if (b.disabled) return; if (!no || !pw || (first && !$('#g-code').value.trim())) return M(say('empty')); if (!/^\d{3,12}$/.test(no)) return M(say('bad_number'));
+      if (first) { if (pw !== $('#g-pw2').value) return M(say('same')); if (weak(pw, no)) return M(say('weak')); } b.disabled = true; M('');
+      try { if (first) await call({ action: 'setup', no, code: $('#g-code').value, password: pw }); await signIn(no, pw); const me = await whoami(); if (!me) throw err('off'); if (location.hash === '#start') history.replaceState(null, '', location.pathname); done(me); } catch (x) { M(say(x.code)); if (x.code === 'net') { net = false; netUi(); } b.disabled = false; }
+    });
+    (async () => { try { const me = await whoami(); if (me && !first) return done(me); } catch (e) { msg = say(e.code); } show(); test(); })();
+  });
+}
+export const gateBusy = () => { const g = $('#gate'); if (g) g.innerHTML = `<div class="gc"><div class="gb">${LOGO}<b>${t('توأم', 'Tawam')}</b></div><p class="mu">${t('بيفتح', 'Opening')}</p></div>`; }, gateOff = () => { const g = $('#gate'); if (g) g.remove(); };
+export async function signOut() { try { await sb.auth.signOut({ scope: 'local' }); } catch { } location.hash = ''; location.reload(); }
+export async function changePass(me, toast) {
+  const v = await dlg({ title: t('غير الباسورد', 'Change password'), body: `<label class="rf"><span>${t('الباسورد الحالي', 'Current password')}</span><input type="password" data-p="0" autocomplete="current-password" maxlength="72"></label><label class="rf"><span>${t('الجديد', 'New password')}</span><input type="password" data-p="1" autocomplete="new-password" maxlength="72"></label><label class="rf"><span>${t('الجديد تاني', 'New password again')}</span><input type="password" data-p="2" autocomplete="new-password" maxlength="72"></label><p class="mu">${t('10 خانات على الأقل، فيهم حروف وأرقام', 'At least 10 characters with letters and numbers')}</p>`, bts: [['ok', t('احفظ', 'Save'), 1], ['', t('إلغاء', 'Cancel')]] }); if (!v) return;
+  const [a, b, c] = [0, 1, 2].map(i => v.el.querySelector(`[data-p="${i}"]`).value); if (!a || !b) return toast(say('empty')); if (b !== c) return toast(say('same')); if (weak(b, me.no)) return toast(say('weak')); try { await call({ action: 'password', old: a, password: b }); await signIn(me.no, b); toast(t('الباسورد اتغير', 'Password changed')); } catch (e) { toast(say(e.code)); }
+}
+
+/* ---------- المشاريع ---------- */
+const COL = 'id,owner,owner_name,name,info,archived,original,updated_at,updated_name,project_parts(kind,key,name,rev,updated_at,updated_name)';
+export async function cloudStore(me) {
+  const DK = 'tawam-draft-' + me.id, LK = 'tawam-last-' + me.id, admin = me.role === 'admin', ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { } } }; let acc = {}, deb;
+  const item = r => { const own = r.owner === me.id; return { id: r.id, name: r.name, info: r.info || {}, owner: r.owner_name, mine: own, own: own || admin, edit: own || admin || me.scope === 'edit' || acc[r.id] === 'edit', original: r.original, archived: r.archived, at: r.updated_at, by: r.updated_name, parts: (r.project_parts || []).map(p => ({ kind: p.kind, key: p.key, name: p.name, rev: p.rev, at: p.updated_at, who: p.updated_name })) }; };
+  const doc = (x, key, rev) => ({ id: x.id, key, name: x.name, info: x.info, rev, edit: x.edit, original: x.original, dirty: false }), has = id => st.items.find(y => y.id === id);
+  const run = async q => { const { data, error, status } = await q; if (error) throw fromDb({ message: error.message, code: error.code, status }); return data; }, alive = async () => { if (!(await whoami())) throw err('out'); }, one = async q => { const r = await run(q); if (!r) { await alive(); throw err('gone'); } return r; };
+  const row = async id => { const x = item(await one(sb.from('projects').select(COL).eq('id', id).maybeSingle())), i = st.items.findIndex(y => y.id === id); if (i >= 0) st.items.splice(i, 1); st.items.unshift(x); return x; };
+  const st = { kind: 'cloud', canAdd: admin || me.can_create, items: [], admin,
+    async refresh() { const [M, H] = await Promise.all([run(sb.from('projects').select(COL).order('updated_at', { ascending: false }).limit(1000)), run(sb.from('project_access').select('project_id,level').eq('member_id', me.id))]); acc = Object.fromEntries(H.map(x => [x.project_id, x.level])); st.items = M.map(item); return st.items; },
+    opened(D) { clearTimeout(deb); ls.set(LK, D.id || null); }, clear() { clearTimeout(deb); ls.set(DK, null); },
+    flush(D, q) { clearTimeout(deb); if (D.dirty) ls.set(DK, JSON.stringify({ doc: { ...D, info: undefined, busy: false, asked: 0 }, data: q.data })); },
+    touch(D, q) { clearTimeout(deb); deb = setTimeout(() => st.flush(D, q), 1200); },
+    async get(id, key = 'main') { const [x, p] = await Promise.all([row(id), st.part(id, 'sim', key)]); return { data: p && p.data, doc: doc(x, key, p ? p.rev : 0) }; },
+    async peek(id, key = 'main') { const r = await run(sb.from('projects').select('id,project_parts(kind,key,rev,updated_at,updated_name)').eq('id', id).maybeSingle()); if (!r) { await alive(); return null; } const p = r.project_parts.find(q => q.kind === 'sim' && q.key === key); return p ? { rev: p.rev, at: p.updated_at, who: p.updated_name } : { rev: 0 }; },
+    async save(D, q) {
+      const data = { ...q.data, model: { ...q.data.model, name: q.name } }, key = D.key || 'main';
+      if (!D.id) { let id; if (D.from) { id = await run(sb.rpc('copy_project', { p_id: D.from, p_name: q.name })); const p = await st.part(id, 'sim', key); await st.put(id, 'sim', key, data, '', p ? p.rev : 0); } else id = await st.create({ name: q.name, info: { ...(D.info || {}), ...(q.thumb ? { thumb: q.thumb } : {}) }, parts: [{ kind: 'sim', key, name: '', data }] }); ls.set(LK, id); const x = await row(id); return doc(x, key, x.parts.find(p => p.kind === 'sim' && p.key === key).rev); }
+      const rev = await st.put(D.id, 'sim', key, data, '', D.rev), x0 = has(D.id), info = { ...(x0 ? x0.info : D.info), ...(q.thumb ? { thumb: q.thumb } : {}) }; if (!x0 || x0.name !== q.name || (q.thumb && x0.info.thumb !== q.thumb)) await st.meta(D.id, q.name, info); return doc(await row(D.id), key, rev);
+    },
+    async create({ name, info = {}, parts = [] }) { const id = await run(sb.rpc('create_project', { p_name: name, p_info: info, p_parts: parts })); await row(id); return id; },
+    async parts(id) { return (await run(sb.from('project_parts').select('kind,key,name,rev,updated_at,updated_name').eq('project_id', id))).map(p => ({ kind: p.kind, key: p.key, name: p.name, rev: p.rev, at: p.updated_at, who: p.updated_name })); },
+    async part(id, kind, key = 'main') { return run(sb.from('project_parts').select('data,rev').eq('project_id', id).eq('kind', kind).eq('key', key).maybeSingle()); },
+    // rev = النسخة اللي بدأنا منها. لو حد حفظ بعدها القاعدة بترفض وبنقول مين
+    async put(id, kind, key, data, name = '', rev = 0) { try { const r = rev ? await run(sb.from('project_parts').update({ data, rev, ...(name ? { name } : {}) }).eq('project_id', id).eq('kind', kind).eq('key', key).select('rev').maybeSingle()) : await run(sb.from('project_parts').insert({ project_id: id, kind, key, name, data }).select('rev').single()); if (!r) { await alive(); throw err('gone'); } return r.rev; } catch (e) { if (e.code === 'stale') { const p = (await st.parts(id)).find(q => q.kind === kind && q.key === key); if (p) { e.who = p.who; e.at = p.at; } } throw e; } },
+    async drop(id, kind, key) { await run(sb.from('project_parts').delete().eq('project_id', id).eq('kind', kind).eq('key', key)); },
+    async meta(id, name, info) { const r = await run(sb.from('projects').update({ name, info }).eq('id', id).select('id').maybeSingle()); if (!r) throw err('denied'); },
+    async archive(id, on) { if (!(await run(sb.from('projects').update({ archived: on }).eq('id', id).select('id').maybeSingle()))) throw err('denied'); },
+    async protect(id, on) { if (!(await run(sb.from('projects').update({ original: on }).eq('id', id).select('id').maybeSingle()))) throw err('denied'); },
+    async copy(id, name) { await row(await run(sb.rpc('copy_project', { p_id: id, p_name: name }))); },
+    async remove(id) { if (!(await run(sb.from('projects').delete().eq('id', id).select('id'))).length) throw err('denied'); st.items = st.items.filter(x => x.id !== id); },
+    async start() { await st.refresh(); try { const d = JSON.parse(ls.get(DK) || 'null'); if (d && d.data && d.doc) { const x = has(d.doc.id); return { data: d.data, doc: x ? { ...d.doc, info: x.info, edit: x.edit, original: x.original } : { id: null, edit: true }, dirty: true }; } } catch { ls.set(DK, null); } const x = has(ls.get(LK)); if (!x) return null; try { return await st.get(x.id); } catch { return null; } },
+  };
+  return st;
+}
+export async function library() { const { data, error } = await sb.from('app_data').select('data').eq('key', 'library').maybeSingle(); if (error) { console.warn(error); return null; } return data && data.data; }
