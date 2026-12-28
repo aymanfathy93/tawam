@@ -99,7 +99,7 @@ export class Sim {
       const k = { ...l, A: a, B: b, F: l.via ? this.fleets[l.via] : null, transit: 0 };
       a.outs.push(k); b.ins.push(k); this.links.push(k);
     }
-    this.cal = calendars(model.settings || {}); this.on = {};
+    this.cal = calendars(model.settings || {}); this.wk = week(model.settings); this.team = teamEff(model.settings); this.on = {}; this.moving = 0;
     for (const c in this.cal) this.on[c] = true;
     for (const c in this.cal) this.plan(c);
     this.sum = newSummary();
@@ -115,7 +115,7 @@ export class Sim {
   isOn(c) { return this.on[c || 'shift'] !== false; }
   plan(c) {
     const W = this.cal[c]; if (W.always) return;
-    const day = d => { const b = d * DAY; W.win.forEach(([s, e], i) => { if (b + s > 0) this.at(b + s, () => this.setCal(c, true)); this.at(b + e, () => this.setCal(c, false)); }); this.at(b + DAY - 1e-6, () => day(d + 1)); };
+    const day = d => { const b = d * DAY; if (d % 7 < this.wk) W.win.forEach(([s, e], i) => { if (b + s > 0) this.at(b + s, () => this.setCal(c, true)); this.at(b + e, () => this.setCal(c, false)); }); this.at(b + DAY - 1e-6, () => day(d + 1)); };
     day(0);
   }
   setCal(c, v) {
@@ -129,24 +129,36 @@ export class Sim {
     while (H.h.length && H.h[0].t <= until) { const e = H.pop(); if (e.x) continue; this.t = e.t; this.events++; e.fn(); if (this.q.length) this.flush(); }
     this.t = Math.max(this.t, until);
   }
+  // عدد القطع اللي جوه المصنع دلوقتي
+  inside() { let w = 0; for (const n of this.list) w += n.k === 'queue' ? n.q.length : n.k === 'conveyor' ? n.I.length : n.k === 'station' ? n.S.reduce((a, x) => a + x.items.length, 0) : 0; return w; }
   // بداية العد من هنا (بعد فترة التسخين)
   reset() { this.t0 = this.t; this.sum = newSummary(); for (const n of this.list) n.clear(); for (const f in this.fleets) this.fleets[f].clear(); for (const f in this.crews) this.crews[f].clear(); }
   stats() { return collect(this); }
 }
 const newSummary = () => ({ out: 0, byType: {}, leadW: [], lead: [], va: [], bins: {}, times: [], noDest: 0 });
 
+// عدد الورديات في اليوم (الكل ما يعديش 24 ساعة)، وأيام الشغل في الأسبوع
+export const shiftsOf = s => Math.max(1, Math.min(Math.max(1, Math.floor(24 / (s.hours || 8) + 1e-9)), s.shifts | 0 || 1));
+export const dayHours = s => Math.min(24, (s.hours ?? 8) * shiftsOf(s));
+export const week = s => { const w = s && s.week | 0; return w >= 1 && w <= 7 ? w : 7; };
+const teamEff = s => { const e = s && s.teamEff; return e === 0 || e > 0 ? Math.min(100, e) / 100 : 1; };
+// أيام الشغل ← ساعة الحيطة والعكس: الإجازة بتعدي من غير ما تتحسب
+const wt = (x, w) => (Math.floor(x / w + 1e-9) * 7 + (x - Math.floor(x / w + 1e-9) * w)) * DAY;
+const wd = (t, w) => { const d = t / DAY, k = Math.floor(d / 7); return w > 6 ? d : k * w + Math.min(d - k * 7, w); };
 export function calendars(s) {
-  const h = s.hours ?? 8, br = (s.breaks || []).filter(b => b.min > 0 && b.at < h).sort((a, b) => a.at - b.at), win = [];
-  let c = 0; for (const b of br) { win.push([c * 3600, b.at * 3600]); c = b.at + b.min / 60; } if (c < h) win.push([c * 3600, h * 3600]);
+  const h1 = s.hours ?? 8, n = shiftsOf(s), h = h1 * n, B = (s.breaks || []).filter(b => b.min > 0 && b.at < h1), br = Array.from({ length: n }, (_, i) => B.map(b => ({ at: b.at + i * h1, min: b.min }))).flat().sort((a, b) => a.at - b.at), win = [];
+  let c = 0; for (const b of br) { if (b.at > c) win.push([c * 3600, b.at * 3600]); c = b.at + b.min / 60; } if (c < h) win.push([c * 3600, h * 3600]);
   const hp = s.plasticHours ?? 21;
   return { shift: h >= 24 && !br.length ? { always: true, win: [[0, DAY]] } : { win }, plastic: hp >= 24 ? { always: true, win: [[0, DAY]] } : { win: [[0, hp * 3600]] }, all: { always: true, win: [[0, DAY]] } };
 }
 export const onSeconds = (s, c) => calendars(s)[c || 'shift'].win.reduce((a, [x, y]) => a + y - x, 0);
 
 // وقت الوردية اللي عدى من البداية لحد اللحظة t
-const onTime = (win, t) => { const d = Math.floor(t / DAY), x = t - d * DAY; let day = 0, r = 0; for (const [a, b] of win) { day += b - a; r += Math.max(0, Math.min(x, b) - a); } return d * day + r; };
+const onTime = (win, t, w = 7) => { const D = Math.floor(t / DAY), d = Math.floor(D / 7) * w + Math.min(D % 7, w), x = D % 7 < w ? t - D * DAY : 0; let day = 0, r = 0; for (const [a, b] of win) { day += b - a; r += Math.max(0, Math.min(x, b) - a); } return d * day + r; };
 class Item { constructor(sim, type) { this.id = ++sim.iid; this.type = type; this.t0 = sim.t; this.stage = 0; this.va = 0; this.n = 1; this.bad = false; } }
 
+// القطعة خرجت من الخط أو اتركبت في غيرها: في نظام السحب ده إذن بدخول واحدة جديدة
+const gone = it => { const s = it.src; if (!s) return; it.src = null; s.tick(); s.inside--; if (s.p.wip > 0) s.sim.defer(() => s.push()); };
 /* قاعدة كل العقد: التسليم لقدام والانتظار */
 class Node {
   constructor(sim, n) { this.sim = sim; this.id = n.id; this.k = n.k; this.own = n.own; this.ix = n.ix; this.name = n.name; this.p = n.p; this.cal = n.cal; this.x = n.x || 0; this.z = n.z || 0; this.pos = n.pos; this.seg = n.seg; this.rigid = !!n.rigid; this.beltId = n.belt; this.ends = n.ends; this.outs = []; this.ins = []; this.waiters = []; this.rr = 0; this.nIn = 0; this.nOut = 0; this.scrap = 0; this.reserved = 0; }
@@ -170,7 +182,7 @@ class Node {
   }
   // بيرجع true لو القطعة اتسلمت
   emit(it) {
-    if (!this.outs.length) { this.nOut += it.n; this.sim.sum.noDest += it.n; return true; }
+    if (!this.outs.length) { this.nOut += it.n; this.sim.sum.noDest += it.n; gone(it); return true; }
     const R = this.routes(it);
     for (const l of R) {
       if (l.F) { l.F.ask(l); l.B.wait(this); continue; }
@@ -186,8 +198,11 @@ class Node {
 
 /* مصدر الخامة أو الأجزاء */
 class Source extends Node {
-  init() { this.made = 0; this.day = -1; this.back = []; this.k0 = 0; this.kn = 0; this.hold = null; this.avgBack = 0; this.lt = 0; }
-  clear() { super.clear(); }
+  init() { this.made = 0; this.day = -1; this.back = []; this.k0 = 0; this.kn = 0; this.hold = null; this.lt = 0; this.inside = 0; this.area = 0; }
+  clear() { super.clear(); this.area = 0; this.lt = this.sim.t; }
+  tick() { this.area += (this.sim.t - this.lt) * this.inside; this.lt = this.sim.t; }
+  full() { return this.p.wip > 0 && this.inside >= this.p.wip; }
+  enter(it) { it.src = this; this.tick(); this.inside++; }
   type() {
     const seq = this.p.mix; if (!seq || !seq.length) return this.p.type || 'x';
     if (this.p.mixRule === 'rand') { const s = seq.reduce((a, m) => a + m.qty, 0); let u = this.sim.rnd() * s; return (seq.find(m => (u -= m.qty) <= 0) || seq[0]).type; }
@@ -199,17 +214,18 @@ class Source extends Node {
   resume() { this.push(); }
   push() {
     if (!this.on()) return;
-    if (this.p.mode === 'rate') { while (this.back.length && this.emit(this.back[0])) this.back.shift(); return; }
+    if (this.p.mode === 'rate') { while (this.back.length && !this.full()) { const it = this.back[0]; this.enter(it); if (!this.emit(it)) { it.src = null; this.inside--; break; } this.back.shift(); } return; }
     let g = 0;
     while (g++ < 5000) {
+      if (this.full()) return;
       if (!this.hold) { if (!this.allowed()) { const d = Math.floor(this.sim.t / DAY) + 1; if (this.nextDay !== d) { this.nextDay = d; this.sim.at(d * DAY + 1e-3, () => this.push()); } return; } this.hold = new Item(this.sim, this.type()); }
-      this.hold.t0 = this.sim.t;
-      if (!this.emit(this.hold)) return;
+      this.hold.t0 = this.sim.t; const it = this.hold; this.enter(it);
+      if (!this.emit(it)) { it.src = null; this.inside--; return; }
       this.hold = null; this.kn++; this.made++;
     }
   }
-  avail() { return this.p.mode === 'rate' ? this.back.length : 1e9; }
-  give() { if (this.p.mode === 'rate') return this.back.shift(); if (!this.allowed()) return null; const it = this.hold || new Item(this.sim, this.type()); this.hold = null; it.t0 = this.sim.t; this.kn++; this.made++; return it; }
+  avail() { const c = this.p.wip > 0 ? Math.max(0, this.p.wip - this.inside) : 1e9; return this.p.mode === 'rate' ? Math.min(c, this.back.length) : c; }
+  give() { if (this.full()) return null; if (this.p.mode === 'rate') { const it = this.back.shift(); if (it) this.enter(it); return it; } if (!this.allowed()) return null; const it = this.hold || new Item(this.sim, this.type()); this.hold = null; it.t0 = this.sim.t; this.enter(it); this.kn++; this.made++; return it; }
 }
 
 /* مخزن أو منطقة انتظار */
@@ -280,7 +296,7 @@ class Station extends Node {
   }
   setupFor(s, ty, j) { const v = j && j.setup != null ? j.setup : this.p.setup; if (!v || s.last === ty) return 0; if (s.last == null) return 0; return draw(v, this.sim.r); }
   man(s) { if (!this.crew) return this.go(s); this.set(s, 'op'); this.crew.ask(this, this.p.crewN || 1, w => { s.crew = w; if (w.walk > 0) this.clock(s, w.walk, () => this.go(s)); else this.go(s); }); }
-  dur(ty) { const p = this.p; let x = p.tb && p.tb[ty] != null ? p.tb[ty] : p.time; let d = draw(x, this.sim.r); if (p.cv && typeof x === 'number') d = draw({ d: 'normal', m: d, cv: p.cv }, this.sim.r); return d / Math.max(1, p.workers || 1); }
+  dur(ty) { const p = this.p; let x = p.tb && p.tb[ty] != null ? p.tb[ty] : p.time; let d = draw(x, this.sim.r); if (p.cv && typeof x === 'number') d = draw({ d: 'normal', m: d, cv: p.cv }, this.sim.r); return d / (1 + (Math.max(1, p.workers || 1) - 1) * this.sim.team); }
   go(s, d) {
     if (d == null) { d = s.job ? s.job.ct * (1 + (this.p.cv || 0) * 0) : this.dur((s.items[0] || this.cur.it).type); if (this.p.eff) d /= this.p.eff / 100; if (this.p.index) d = Math.max(d, this.p.index); s.d = d; s.g0 = this.sim.t; s.done = 0; }
     this.set(s, 'run'); s.r0 = this.sim.t; s.left = d;
@@ -296,10 +312,10 @@ class Station extends Node {
     let out = [];
     if (s.job) { const n = s.job.out || 1; for (let i = 0; i < n; i++) { if (this.sim.rnd() < (s.job.scrap ?? p.scrap ?? 0) / 100) { this.scrap++; continue; } const x = new Item(this.sim, s.job.type); x.va = s.d / n; out.push(x); } this.jn += n; }
     else {
-      it.va += s.d; for (const q of s.items) if (q !== it && this.bn) it.va = Math.max(it.va, q.va + s.d);
+      it.va += s.d; for (const q of s.items) if (q !== it) { gone(q); if (this.bn) it.va = Math.max(it.va, q.va + s.d); }
       if (this.bn) { it.n = s.items.reduce((a, q) => a + q.n, 0); it.pack = s.items.length; it.inner = it.inner || it.type; }
       if (p.make) it.type = p.make; if (p.stage != null && p.stage !== '') it.stage = +p.stage; else if (p.adv) it.stage += p.adv;
-      if (p.scrap && this.sim.rnd() < p.scrap / 100) { this.scrap += it.n; }
+      if (p.scrap && this.sim.rnd() < p.scrap / 100) { this.scrap += it.n; gone(it); }
       else { this.mark(it); if (p.split > 1) { for (let i = 0; i < p.split; i++) { const x = i ? new Item(this.sim, it.type) : it; x.n = 1; x.stage = it.stage; x.t0 = it.t0; x.va = it.va; out.push(x); } } else out.push(it); }
     }
     for (const x of out) this.byType[x.type] = (this.byType[x.type] || 0) + x.n;
@@ -311,9 +327,9 @@ class Station extends Node {
   give() { for (const s of this.S) if (s.ph === 'done' && s.out.length) { const it = s.out.shift(); if (!s.out.length) { s.items = []; s.job = null; this.set(s, 'idle'); if (this.jobs) this.sim.defer(() => this.produce(s)); else this.notify(); } return it; } return null; }
   // ماكينة إنتاج بأوامر شغل متتابعة (الحقن): كل أمر = صنف وكمية وزمن دورة وعدد عيون
   produce(s) {
-    if (s.ph !== 'idle' || s.off || !this.jobs) return; if (this.p.daily && this.nextDay && this.sim.t < this.nextDay * DAY) return;
+    if (s.ph !== 'idle' || s.off || !this.jobs) return; if (this.p.daily && this.nextDay && this.sim.t < wt(this.nextDay, this.sim.wk)) return;
     let j = this.jobs[this.jk], g = 0;
-    while (this.jn >= j.qty && g++ <= this.jobs.length) { this.jn = 0; this.jk++; if (this.jk >= this.jobs.length) { if (this.p.daily) { this.jk = 0; const d = (this.planDay || 0) + 1; this.planDay = d; this.planOk = (this.planOk || 0) + 1; if (this.sim.t < d * DAY) { this.nextDay = d; this.sim.at(d * DAY + 1e-3, () => { for (const q of this.S) this.produce(q); }); return; } j = this.jobs[0]; continue; } if (this.p.once) { this.jk = this.jobs.length - 1; this.stopped = true; return; } this.jk = 0; } j = this.jobs[this.jk]; }
+    while (this.jn >= j.qty && g++ <= this.jobs.length) { this.jn = 0; this.jk++; if (this.jk >= this.jobs.length) { if (this.p.daily) { this.jk = 0; const d = (this.planDay || 0) + 1; this.planDay = d; this.planOk = (this.planOk || 0) + 1; if (this.sim.t < wt(d, this.sim.wk)) { this.nextDay = d; this.sim.at(wt(d, this.sim.wk) + 1e-3, () => { for (const q of this.S) this.produce(q); }); return; } j = this.jobs[0]; continue; } if (this.p.once) { this.jk = this.jobs.length - 1; this.stopped = true; return; } this.jk = 0; } j = this.jobs[this.jk]; }
     s.job = j; s.items = []; const st = this.setupFor(s, j.type, j);
     if (st > 0) { this.setups++; this.set(s, 'setup'); this.clock(s, st, () => { s.last = j.type; this.man(s); }); } else { s.last = j.type; this.man(s); }
   }
@@ -407,14 +423,14 @@ class BeltStation extends Station {
   canTake(it, l) { const s = this.S[0]; return ['idle', 'held', 'col'].includes(s.ph) && (s.have[this.key(l)] || 0) < (l.qty || 1); }
   free() { return ['idle', 'held', 'col'].includes(this.S[0].ph) ? 1 : 0; }
   kit() { const s = this.S[0]; return !this.join || this.ins.every(q => (s.have[this.key(q)] || 0) >= (q.qty || 1)); }
-  take(it, l) { const s = this.S[0], k = this.key(l); this.acct(s); s.have[k] = (s.have[k] || 0) + 1; if (s.ph === 'col' && this.kit()) this.work(s); else this.notify(); }
+  take(it, l) { gone(it); const s = this.S[0], k = this.key(l); this.acct(s); s.have[k] = (s.have[k] || 0) + 1; if (s.ph === 'col' && this.kit()) this.work(s); else this.notify(); }
   begin(o) { const s = this.S[0]; this.cur = o; this.nIn += o.it.n; if (this.kit()) this.work(s); else { this.set(s, 'col'); this.notify(); } }
   work(s) { const ty = this.cur.it.type, st = this.setupFor(s, ty); if (st > 0) { this.setups++; this.set(s, 'setup'); this.clock(s, st, () => { s.last = ty; this.man(s); }); } else { s.last = ty; this.man(s); } }
   push() { }
   finish(s) {
     if (this.again(s)) return; const p = this.p, o = this.cur, it = o.it; this.cyc++; this.ct += s.d; if (s.crew) { this.crew.back(s.crew); s.crew = null; } it.va += s.d; s.have = {}; this.cur = null; o.k++;
     if (p.make) it.type = p.make; if (p.stage != null && p.stage !== '') it.stage = +p.stage; else if (p.adv) it.stage += p.adv;
-    if (p.scrap && this.sim.rnd() < p.scrap / 100) { this.scrap += it.n; this.belt.drop(o); } else { this.mark(it); this.byType[it.type] = (this.byType[it.type] || 0) + it.n; this.nOut += it.n; }
+    if (p.scrap && this.sim.rnd() < p.scrap / 100) { this.scrap += it.n; gone(it); this.belt.drop(o); } else { this.mark(it); this.byType[it.type] = (this.byType[it.type] || 0) + it.n; this.nOut += it.n; }
     this.set(s, this.belt.go ? 'idle' : 'held'); this.belt.check(); this.notify();
   }
 }
@@ -422,7 +438,7 @@ class BeltStation extends Station {
 /* نهاية الخط: تسليم */
 class Sink extends Node {
   canTake() { return true; } free() { return 1e9; }
-  take(it) { const S = this.sim.sum, t = this.sim.t, n = it.n; this.last = t; this.cnt = (this.cnt || 0) + n; if (this.p.count === false) return; S.out += n; S.byType[it.inner || it.type] = (S.byType[it.inner || it.type] || 0) + n; if (S.lead.length < 20000) { S.lead.push(t - it.t0); S.leadW.push(onTime(this.sim.cal.shift.win, t) - onTime(this.sim.cal.shift.win, it.t0)); S.va.push(it.va); } S.times.push(t); const b = Math.floor(t / 3600); S.bins[b] = (S.bins[b] || 0) + n; }
+  take(it) { gone(it); const S = this.sim.sum, t = this.sim.t, n = it.n; this.last = t; this.cnt = (this.cnt || 0) + n; if (this.p.count === false) return; S.out += n; S.byType[it.inner || it.type] = (S.byType[it.inner || it.type] || 0) + n; if (S.lead.length < 20000) { S.lead.push(t - it.t0); S.leadW.push(onTime(this.sim.cal.shift.win, t, this.sim.wk) - onTime(this.sim.cal.shift.win, it.t0, this.sim.wk)); S.va.push(it.va); } S.times.push(t); const b = Math.floor(t / 3600); S.bins[b] = (S.bins[b] || 0) + n; }
   clear() { super.clear(); this.cnt = 0; }
 }
 
@@ -439,7 +455,7 @@ class Fleet {
       const P = [l.A.x, l.A.z]; fr.sort((a, b) => this.dist([a.x, a.z], P) - this.dist([b.x, b.z], P)); this.trip(fr[0], l);
     }
   }
-  move(v, to, sp, loaded, d, cb) { const t = d / Math.max(sp, 0.01); v.leg = { x0: v.x, z0: v.z, x1: to[0], z1: to[1], t0: this.sim.t, t1: this.sim.t + t, loaded }; loaded ? (this.km1 += d / 1000) : (this.km0 += d / 1000); this.sim.after(t, () => { v.x = to[0]; v.z = to[1]; v.leg = null; cb(); }); }
+  move(v, to, sp, loaded, d, cb) { const j = (this.p.jam || 0) / 100, t = d / Math.max(sp, 0.01) * (1 + j * this.sim.moving); this.sim.moving++; v.leg = { x0: v.x, z0: v.z, x1: to[0], z1: to[1], t0: this.sim.t, t1: this.sim.t + t, loaded }; loaded ? (this.km1 += d / 1000) : (this.km0 += d / 1000); this.sim.after(t, () => { this.sim.moving--; v.x = to[0]; v.z = to[1]; v.leg = null; cb(); }); }
   trip(v, l) {
     const p = this.p; v.busy = true; v.b0 = this.sim.t; const A = [l.A.x, l.A.z], B = [l.B.x, l.B.z], cap = l.cap || p.cap || 1;
     this.move(v, A, p.v0 || p.v || 1, false, this.dist([v.x, v.z], A), () => {
@@ -468,11 +484,13 @@ class Crew {
 }
 const KINDS = { source: Source, queue: Queue, station: Station, conveyor: Conveyor, sink: Sink };
 
+/* فرق بين تشغيلتين بنفس الأرقام العشوائية: d الفرق، h هامشه، sure = الفرق أكبر من الصدفة */
+export function paired(a, b, floor = 1) { const n = Math.min(a.length, b.length), D = Array.from({ length: n }, (_, i) => b[i] - a[i]), d = avg(D), sd = n > 1 ? Math.sqrt(D.reduce((q, x) => q + (x - d) ** 2, 0) / (n - 1)) : 0, h = n > 1 ? TT[Math.min(n - 1, 10)] * sd / Math.sqrt(n) : 0; return { d, h, sure: Math.abs(d) > Math.max(h, floor) }; }
 /* ---------- تجميع النتايج ---------- */
 const pct = (a, q) => { if (!a.length) return 0; const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
 const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
 function collect(sim) {
-  const T = sim.t - sim.t0, days = T / DAY, S = sim.sum, set = sim.model.settings || {}, out = { T, days, events: sim.events, nodes: {}, fleets: {}, crews: {}, out: S.out, perDay: S.out / (days || 1), byType: S.byType, noDest: S.noDest, bins: S.bins, lead: { work: avg(S.leadW), avg: avg(S.lead), p50: pct(S.lead, .5), p95: pct(S.lead, .95), va: avg(S.va), n: S.lead.length }, wip: 0 };
+  const T = sim.t - sim.t0, days = sim.wk > 6 ? T / DAY : wd(sim.t, sim.wk) - wd(sim.t0, sim.wk), S = sim.sum, set = sim.model.settings || {}, out = { T, days, events: sim.events, nodes: {}, fleets: {}, crews: {}, out: S.out, perDay: S.out / (days || 1), byType: S.byType, noDest: S.noDest, bins: S.bins, lead: { work: avg(S.leadW), avg: avg(S.lead), p50: pct(S.lead, .5), p95: pct(S.lead, .95), va: avg(S.va), n: S.lead.length }, wip: 0 };
   const g = []; for (let i = 1; i < S.times.length; i++) { const d = S.times[i] - S.times[i - 1]; if (d < 7200) g.push(d); } out.gap = avg(g);
   let kwh = 0;
   for (const n of sim.list) {
@@ -486,7 +504,7 @@ function collect(sim) {
     } else if (n.k === 'conveyor') { n.adv(); const on = (n.st.work + n.st.block + n.st.starve + (n.st.down || 0)) || 1; o.s = { work: n.st.work / on, block: n.st.block / on, starve: n.st.starve / on, down: (n.st.down || 0) / on }; o.avg = n.area / (T || 1); o.cap = n.cap; out.wip += n.I.length; if (n.rigid) { o.rigid = 1; o.stops = n.stops / (days || 1); o.hole = n.hole / on; o.exit = n.exit / on; o.by = n.by.map(b => ({ slow: b.slow / on, miss: b.miss / on, down: b.down / on, n: b.n / (days || 1) })); } }
     else if (n.k === 'queue') { n.tick(); const on = days * onSeconds(set, n.cal) || 1; o.avg = n.area / (T || 1); o.max = n.max; o.end = n.q.length; o.wait = n.wn ? n.wsum / n.wn : 0; o.cap = n.p.cap || 0; o.full = n.full / on; o.empty = n.empty / on; out.wip += n.q.length; }
     else if (n.k === 'sink') { o.cnt = n.cnt || 0; }
-    else if (n.k === 'source') { o.back = n.back ? n.back.length : 0; o.mode = n.p.mode; }
+    else if (n.k === 'source') { n.tick(); o.back = n.back ? n.back.length : 0; o.mode = n.p.mode; o.inside = n.area / (T || 1); }
     out.nodes[n.id] = o;
   }
   for (const id in sim.fleets) { const f = sim.fleets[id], on = days * onSeconds(set, f.cal) * f.V.length || 1; let b = 0; for (const v of f.V) b += v.bt + (v.busy ? sim.t - Math.max(v.b0, sim.t0) : 0); out.fleets[id] = { name: f.name, n: f.V.length, use: Math.min(1, b / on), km0: f.km0, km1: f.km1, trips: f.trips, moved: f.moved, wait: f.trips ? f.waitS / f.trips : 0, cost: (f.km0 + f.km1) * (f.p.cost || 0), queue: f.Q.length }; }
@@ -495,19 +513,30 @@ function collect(sim) {
   return out;
 }
 
+/* امتى المصنع بيستقر؟ تشغيلة استكشاف: لو المخزون والإنتاج ثبتوا بدري بنقيس من هناك، ولو بيتموجوا بنطول، ولو المخزون بيزيد لآخرها بنقول */
+const EVMAX = 6e6;
+export function settle(model, o = {}) {
+  const s = model.settings || {}, w0 = o.warm ?? s.warm ?? .5, days = o.days ?? s.days ?? 3; if (s.auto === false) return { warm: w0, days, auto: false };
+  const sim = new Sim(model, o.seed || 11), W = [], O = []; let was = 0; const go = to => { while (W.length < to && sim.events < EVMAX) { sim.run(wt(W.length + 1, sim.wk)); W.push(sim.inside()); O.push(sim.sum.out - was); was = sim.sum.out; } };
+  const near = (a, b, p, k) => Math.abs(a - b) <= Math.max(k, p * Math.max(Math.abs(a), Math.abs(b))), M = (A, a, b) => avg(A.slice(a, b)), first = (A, from, p, k) => { const z = M(A, from), i = A.findIndex((_, i) => A.slice(i, i + 2).every(v => near(v, z, p, k))); return i < 0 ? from : i; };
+  go(9); const n = W.length; if (n === 9 && near(M(W, 3, 6), M(W, 6, 9), .03, 3) && near(M(O, 3, 6), M(O, 6, 9), .02, 3) && Math.max(...O.slice(3)) - Math.min(...O.slice(3)) <= Math.max(6, .06 * M(O, 3))) return { warm: Math.max(w0, Math.min(3, Math.max(first(W, 3, .05, 3), first(O, 3, .05, 4)))), days, auto: true };
+  go(48); const N = W.length, h = Math.floor(N / 2); let b = 0, bv = Infinity; for (let i = 0; i <= h; i++) { const A = O.slice(i), m = avg(A), v = A.reduce((a, x) => a + (x - m) ** 2, 0) / A.length ** 2; if (v < bv) { bv = v; b = i; } }
+  const q = Math.floor(N / 4), late = M(W, N - q), mid = M(W, N - 2 * q, N - q), early = M(W, N - 3 * q, N - 2 * q), grow = late > mid * 1.04 + 4 && mid > early * 1.04 + 4; return { warm: Math.max(w0, Math.min(h, Math.max(b, first(W, h, .15, 5)))), days: Math.max(days, 28), auto: true, long: true, grow };
+}
 /* تشغيلة كاملة: تسخين، قياس، وعدد مرات بأرقام عشوائية مختلفة */
+export function plan(model, o = {}) { const s = model.settings || {}, P = o.plan || (o.warm != null || o.days != null ? { warm: o.warm ?? s.warm ?? .5, days: o.days ?? s.days ?? 3 } : settle(model, o)); return { ...P, reps: o.reps ?? P.reps ?? s.reps ?? 3 }; }
 export function experiment(model, o = {}) {
-  const s = model.settings || {}, warm = (o.warm ?? s.warm ?? 0.5) * DAY, days = o.days ?? s.days ?? 3, reps = o.reps ?? s.reps ?? 3, R = [];
-  for (let i = 0; i < reps; i++) { const sim = new Sim(model, (o.seed || 11) + i * 101); if (o.log && i === 0) for (const n of sim.list) if (n.k === 'station') n.keep = true; sim.run(warm); sim.reset(); sim.run(warm + days * DAY); R.push(sim.stats()); }
-  return combine(R);
+  const P = plan(model, o), w = week(model.settings), R = [];
+  for (let i = 0; i < P.reps; i++) { const sim = new Sim(model, (o.seed || 11) + i * 101); if (o.log && i === 0) for (const n of sim.list) if (n.k === 'station') n.keep = true; sim.run(wt(P.warm, w)); sim.reset(); sim.run(wt(P.warm + P.days, w)); R.push(sim.stats()); }
+  const out = combine(R); out.plan = P; if (o.each) out.each = R; return out;
 }
 const TT = [0, 12.71, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228];
 export function combine(R) {
   const base = R[0], n = R.length, x = R.map(r => r.perDay), m = avg(x), sd = n > 1 ? Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1)) : 0;
-  const mix = (sel) => avg(R.map(sel)); const out = JSON.parse(JSON.stringify(base)); out.reps = n; out.perDay = m; out.ci = n > 1 ? (TT[Math.min(n - 1, 10)] * sd) / Math.sqrt(n) : 0;
+  const mix = (sel) => avg(R.map(sel)); const out = JSON.parse(JSON.stringify(base)); out.reps = n; out.x = x; out.perDay = m; out.ci = n > 1 ? (TT[Math.min(n - 1, 10)] * sd) / Math.sqrt(n) : 0;
   for (const k of ['kwh', 'kwhCost', 'transCost', 'wip', 'gap', 'out']) out[k] = mix(r => r[k]);
   for (const k of ['avg', 'p50', 'p95', 'va', 'work']) out.lead[k] = mix(r => r.lead[k]);
-  for (const id in out.nodes) { const o = out.nodes[id]; for (const k of ['in', 'out', 'scrap', 'ct', 'avg', 'max', 'end', 'wait', 'full', 'empty', 'kwh', 'setups', 'fails', 'cnt', 'rework', 'stops', 'hole', 'exit']) if (typeof o[k] === 'number') o[k] = mix(r => r.nodes[id][k] || 0); if (o.by) o.by.forEach((b, i) => { for (const k in b) b[k] = mix(r => r.nodes[id].by[i][k] || 0); }); if (o.s) for (const k in o.s) o.s[k] = mix(r => r.nodes[id].s[k] || 0); if (o.miss) { const ks = new Set(R.flatMap(r => Object.keys(r.nodes[id].miss))); for (const k of ks) o.miss[k] = mix(r => r.nodes[id].miss[k] || 0); } }
+  for (const id in out.nodes) { const o = out.nodes[id]; for (const k of ['in', 'out', 'scrap', 'ct', 'avg', 'max', 'end', 'wait', 'full', 'empty', 'kwh', 'setups', 'fails', 'cnt', 'rework', 'stops', 'hole', 'exit', 'inside', 'back']) if (typeof o[k] === 'number') o[k] = mix(r => r.nodes[id][k] || 0); if (o.by) o.by.forEach((b, i) => { for (const k in b) b[k] = mix(r => r.nodes[id].by[i][k] || 0); }); if (o.s) for (const k in o.s) o.s[k] = mix(r => r.nodes[id].s[k] || 0); if (o.miss) { const ks = new Set(R.flatMap(r => Object.keys(r.nodes[id].miss))); for (const k of ks) o.miss[k] = mix(r => r.nodes[id].miss[k] || 0); } }
   for (const g of ['fleets', 'crews']) for (const id in out[g]) for (const k of ['use', 'km0', 'km1', 'trips', 'moved', 'wait', 'cost', 'walk']) if (typeof out[g][id][k] === 'number') out[g][id][k] = mix(r => r[g][id][k]);
   return out;
 }
