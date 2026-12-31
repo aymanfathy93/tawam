@@ -26,3 +26,5 @@ export function localStore(full) {
     },
   });
 }
+// أشكال المستخدم على الجهاز ده
+const SK = 'fs-shapes'; export const localShapes = () => ({ async load() { return Object.entries(rd(SK) || {}); }, async save(id, s) { const o = rd(SK) || {}; if (s.gone) delete o[id]; else o[id] = s; try { localStorage.setItem(SK, JSON.stringify(o)); return true; } catch { return false; } } });

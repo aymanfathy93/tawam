@@ -1,6 +1,7 @@
 // محرك محاكاة الأحداث المتقطعة: مستقل تماما عن الرسم، بيشتغل في المتصفح وفي Worker وفي Node
 // Discrete-event simulation engine. Time unit = second. No DOM, no drawing.
 import { gridOf } from './paths.js';
+import { ConveyorX, hasX, lagOf } from './belt.js';
 
 export function rng(seed) {
   let a = (seed * 2654435761) >>> 0 || 1;
@@ -52,6 +53,8 @@ const DAY = 86400;
 // الخط اللي عليه محطات بيتفرد لأجزاء سير وبينها محطات
 // خط الشرائح: المنتج ثابت على السير إلا لو المستخدم اختار إنه يتراكم
 export const rigid = n => n.k === 'line' && (n.p.acc != null ? n.p.acc === false : n.a === 'lineSlat');
+// مواصفات السير الزيادة، ومش بتتكتب لو فاضية
+const xOf = p => { const o = {}; for (const k of ['gs', 'ac', 'dc', 'rd']) if (p[k] > 0) o[k] = p[k]; return o; };
 export function compile(model) {
   const N = [], L = [], map = {};
   for (const n of model.nodes) {
@@ -60,17 +63,17 @@ export function compile(model) {
       const st = (p.stations || []).slice().sort((a, b) => a.pos - b.pos), pitch = p.pitch || 1;
       if (rigid(n) && st.length) {
         const bid = `${n.id}/c0`, ids = st.map((_, i) => `${n.id}/s${i}`);
-        N.push({ id: bid, k: 'conveyor', rigid: true, own: n.id, name: n.name, cal: p.cal, p: { L: p.L, v: p.v, pitch, acc: false }, ends: st.map(s => s.pos), seg: [0, p.L] });
+        N.push({ id: bid, k: 'conveyor', rigid: true, own: n.id, name: n.name, cal: p.cal, p: { L: p.L, v: p.v, pitch, acc: false, ...xOf(p) }, ends: st.map(s => s.pos), seg: [0, p.L] });
         st.forEach((s, i) => N.push({ id: ids[i], k: 'station', belt: bid, own: n.id, ix: i, name: s.name, cal: p.cal, x: n.x, z: n.z, p: { ...s, servers: 1 }, pos: s.pos }));
         map[n.id] = { in: bid, out: bid, st: ids }; continue;
       }
       let prev = 0, last = null; const ids = [];
       st.forEach((s, i) => {
-        const c = { id: `${n.id}/c${i}`, k: 'conveyor', own: n.id, name: n.name, cal: p.cal, p: { L: Math.max(s.pos - prev - pitch, pitch), v: p.v, pitch, acc: true }, seg: [prev, s.pos - pitch] };
+        const c = { id: `${n.id}/c${i}`, k: 'conveyor', own: n.id, name: n.name, cal: p.cal, p: { L: Math.max(s.pos - prev - pitch, pitch), v: p.v, pitch, acc: true, ...xOf(p) }, seg: [prev, s.pos - pitch] };
         const w = { id: `${n.id}/s${i}`, k: 'station', own: n.id, ix: i, name: s.name, cal: p.cal, x: n.x, z: n.z, p: { ...s, index: pitch / (p.v || 1), servers: 1 }, pos: s.pos };
         N.push(c, w); if (last) L.push({ a: last, b: c.id }); L.push({ a: c.id, b: w.id, main: true }); last = w.id; ids.push(w.id); prev = s.pos;
       });
-      const e = { id: `${n.id}/c${st.length}`, k: 'conveyor', own: n.id, name: n.name, cal: p.cal, p: { L: Math.max(p.L - prev, pitch), v: p.v, pitch, acc: true }, seg: [prev, p.L] };
+      const e = { id: `${n.id}/c${st.length}`, k: 'conveyor', own: n.id, name: n.name, cal: p.cal, p: { L: Math.max(p.L - prev, pitch), v: p.v, pitch, acc: true, ...xOf(p) }, seg: [prev, p.L] };
       N.push(e); if (last) L.push({ a: last, b: e.id });
       map[n.id] = { in: st.length ? `${n.id}/c0` : e.id, out: e.id, st: ids };
     } else {
@@ -93,13 +96,15 @@ export class Sim {
     this.nodes = {}; this.list = []; this.fleets = {}; this.crews = {}; this.grid = gridOf(model);
     for (const n of N) if (n.k === 'fleet') this.fleets[n.id] = new Fleet(this, n);
     for (const n of N) if (n.k === 'crew') this.crews[n.id] = new Crew(this, n);
-    for (const n of N) { const C = n.rigid ? RigidBelt : n.belt ? BeltStation : KINDS[n.k]; if (!C) continue; const o = new C(this, n); this.nodes[n.id] = o; this.list.push(o); }
+    for (const n of N) { const C = n.rigid ? RigidBelt : n.belt ? BeltStation : n.k === 'conveyor' && hasX(n.p) ? (n.p.acc === false ? BeltX : AccX) : n.k === 'source' && (multi(n.p) || timed(n.p)) ? Supply : KINDS[n.k]; if (!C) continue; const o = new C(this, n); this.nodes[n.id] = o; this.list.push(o); }
     this.links = [];
     for (const l of L) {
       const a = this.nodes[l.a], b = this.nodes[l.b]; if (!a || !b) continue;
       const k = { ...l, A: a, B: b, F: l.via ? this.fleets[l.via] : null, transit: 0 };
       a.outs.push(k); b.ins.push(k); this.links.push(k);
     }
+    // مكان بيوصله أكتر من خامة من نفس التوريد: كل خامة بتخرج لوحدها، فالناقصة ما بتقفلش على الباقي
+    { const S = this.list.filter(n => n instanceof Supply), V = new Set(S); while (S.length) for (const l of S.pop().outs) if (!V.has(l.B)) { V.add(l.B); S.push(l.B); if (l.B.k === 'queue') l.B.mx = true; } }
     this.cal = calendars(model.settings || {}); this.wk = week(model.settings); this.team = teamEff(model.settings); this.on = {}; this.moving = 0;
     for (const c in this.cal) this.on[c] = true;
     for (const c in this.cal) this.plan(c);
@@ -210,7 +215,8 @@ class Source extends Node {
     if (this.kn >= seq[this.k0].qty) { this.kn = 0; this.k0 = (this.k0 + 1) % seq.length; } return seq[this.k0].type;
   }
   allowed() { const d = Math.floor(this.sim.t / DAY); if (d !== this.day) { this.day = d; this.made = 0; } return !this.p.perDay || this.made < this.p.perDay; }
-  start() { if (this.p.mode === 'rate') this.arrive(); else this.push(); }
+  // الرصيد الموجود عند البداية بيبقى جاهز من أول لحظة
+  start() { if (this.p.mode === 'rate') { for (let i = 0; i < Math.min(1e5, this.p.stock || 0); i++) { this.back.push(new Item(this.sim, this.type(), this.p.lot)); this.kn++; } this.arrive(); if (this.p.stock > 0) this.push(); } else this.push(); }
   arrive() { this.ev = this.sim.after(draw(this.p.every, this.sim.r), () => { if (this.on() && this.allowed()) { const n = this.p.batch || 1; for (let i = 0; i < n; i++) { const it = new Item(this.sim, this.type(), this.p.lot); this.kn++; this.made++; this.back.push(it); } } this.push(); this.arrive(); }); }
   resume() { this.push(); }
   push() {
@@ -229,6 +235,27 @@ class Source extends Node {
   give() { if (this.full()) return null; if (this.p.mode === 'rate') { const it = this.back.shift(); if (it) this.enter(it); return it; } if (!this.allowed()) return null; const it = this.hold || new Item(this.sim, this.type(), this.p.lot); this.hold = null; it.t0 = this.sim.t; this.enter(it); this.kn++; this.made++; return it; }
 }
 
+// توريد بيوصله كذا خامة: كل خامة بمعدلها وكميتها وأقصى يومها ورصيدها
+const multi = p => p.mode === 'rate' && Array.isArray(p.more) && p.more.length > 0;
+// التوريد اللي معدله اتكتب من كارت الخامة (وحدته متسجلة) بيتحسب بوقت الشغل. القديم حسابه زي ما هو
+const timed = p => p.mode === 'rate' && p.eu != null && !(p.mix && p.mix.length);
+export const matsOf = p => multi(p) ? [p, ...p.more] : [p];
+class Supply extends Source {
+  init() { super.init(); this.M = matsOf(this.p).map(q => ({ q, type: q.type || 'x', B: [], day: -1, made: 0, got: 0 })); }
+  clear() { super.clear(); for (const m of this.M) m.got = 0; }
+  put(m, n) { for (let i = 0; i < n; i++) m.B.push(new Item(this.sim, m.type, m.q.lot)); }
+  start() { for (const m of this.M) { this.put(m, Math.min(1e5, m.q.stock || 0)); this.come(m); } this.push(); }
+  // المدة بتتعد من وقت الشغل بس: الراحة وآخر الوردية بيوقفوا العداد وبيكمل بعدهم
+  come(m, dt = draw(m.q.every, this.sim.r) || 1e9) { m.left = dt; m.ev = null; if (this.on()) this.arm(m); }
+  arm(m) { m.ev = this.sim.after(m.left, () => { m.ev = null; const d = Math.floor(this.sim.t / DAY); if (d !== m.day) { m.day = d; m.made = 0; } const n = Math.min(m.q.batch || 1, m.q.perDay ? Math.max(0, m.q.perDay - m.made) : 1e9); this.put(m, n); m.made += n; m.got += n; this.push(); this.come(m); }); }
+  pause() { for (const m of this.M) if (m.ev) { m.left = Math.max(0, m.ev.t - this.sim.t); m.ev.x = true; m.ev = null; } }
+  resume() { for (const m of this.M) if (!m.ev && m.left != null) this.arm(m); this.push(); }
+  push() { if (!this.on()) return; const no = new Set(); let go = true; while (go) { go = false; for (const m of this.M) { if (no.has(m) || !m.B.length) continue; if (this.full()) return; const it = m.B[0]; this.enter(it); if (this.emit(it)) { m.B.shift(); go = true; } else { it.src = null; this.inside--; no.add(m); } } } }
+  can(l) { const T = l && l.types && l.types.length ? l.types : null; return this.M.filter(m => m.B.length && (!T || T.includes(m.type))); }
+  avail(l) { const n = this.can(l).reduce((a, m) => a + m.B.length, 0); return this.p.wip > 0 ? Math.min(n, Math.max(0, this.p.wip - this.inside)) : n; }
+  give(l) { if (this.full()) return null; const C = this.can(l); if (!C.length) return null; const it = C.reduce((a, m) => m.B[0].t0 < a.B[0].t0 ? m : a).B.shift(); this.enter(it); return it; }
+}
+
 /* مخزن أو منطقة انتظار */
 class Queue extends Node {
   init() { this.q = []; this.area = 0; this.lt = 0; this.max = 0; this.wsum = 0; this.wn = 0; this.full = 0; this.empty = 0; this.kinds = new Set(); const p = this.p; if (p.init) this.kinds.add(p.type || 'x'); for (let i = 0; i < (p.init || 0) && i < (p.cap || 1e9); i++) { const it = new Item(this.sim, p.type || 'x'); it.stage = p.stage || 0; it.tq = 0; it.t0 = 0; this.q.push(it); } for (const z of p.inits || []) { this.kinds.add(z.type); for (let i = 0; i < z.n; i++) { const it = new Item(this.sim, z.type); it.tq = -1e7; it.t0 = 0; this.q.push(it); } } this.max = this.q.length; }
@@ -243,12 +270,12 @@ class Queue extends Node {
   ready(it) { return !this.p.dwell || this.sim.t - it.tq >= this.p.dwell * 3600; }
   push() {
     if (!this.on() && this.cal !== 'all') return;
-    if (!this.p.mixed) { while (this.q.length && this.ready(this.q[0]) && this.emit(this.q[0])) this.drop(0); return; }
+    if (!this.p.mixed && !this.mx) { while (this.q.length && this.ready(this.q[0]) && this.emit(this.q[0])) this.drop(0); return; }
     // أصناف مختلفة في نفس المكان: أول قطعة من كل صنف ليها فرصة
     const no = new Set(); for (let i = 0; i < this.q.length;) { const it = this.q[i]; if (!this.ready(it)) break; if (no.has(it.type)) { i++; if (no.size >= this.kinds.size) break; continue; } if (this.emit(it)) this.drop(i); else { no.add(it.type); if (no.size >= this.kinds.size) break; i++; } }
   }
   drop(i) { this.tick(); const it = this.q.splice(i, 1)[0]; this.wsum += this.sim.t - it.tq; this.wn++; this.notify(); return it; }
-  avail() { let c = 0; for (const it of this.q) { if (!this.ready(it)) break; c++; } return c; }
+  avail(l) { const T = this.mx && l && l.types && l.types.length ? l.types : null; let c = 0; for (const it of this.q) { if (!this.ready(it)) break; if (!T || T.includes(it.type)) c++; } return c; }
   give(l) { const T = l && l.types && l.types.length ? l.types : null; const i = T ? this.q.findIndex(x => T.includes(x.type) && this.ready(x)) : (this.q.length && this.ready(this.q[0]) ? 0 : -1); if (i < 0) return null; return this.drop(i); }
 }
 
@@ -346,7 +373,7 @@ class Conveyor extends Node {
   adv() {
     const dt = this.sim.t - this.lu; if (dt <= 0) return; this.lu = this.sim.t; const I = this.I;
     this.area += dt * I.length;
-    const k = this.stop ? 'off' : this.dn ? 'down' : !I.length ? 'starve' : I[0].p >= this.L - 1e-7 ? 'block' : 'work'; this.st[k] = (this.st[k] || 0) + dt;
+    const k = this.stop ? 'off' : this.dn ? 'down' : !I.length ? 'starve' : this.lag || I[0].p >= this.L - 1e-7 ? 'block' : 'work'; this.st[k] = (this.st[k] || 0) + dt;
     if (this.held()) return; const d = dt * this.v; let lim = this.L;
     for (const o of I) { o.p = Math.min(o.p + d, Math.max(lim, o.p)); lim = o.p - this.gap; }
   }
@@ -357,7 +384,7 @@ class Conveyor extends Node {
   take(it) { this.adv(); this.I.push({ it, p: 0 }); this.sched(); }
   sched() {
     if (this.e1) this.e1.x = true; if (this.e2) this.e2.x = true; this.e1 = this.e2 = null;
-    if (this.stop || this.dn) return; const I = this.I; if (!I.length) return;
+    if (this.stop || this.dn || this.lag) return; const I = this.I; if (!I.length) return;
     if (I[0].p < this.L - 1e-7) this.e1 = this.sim.after((this.L - I[0].p) / this.v, () => { this.adv(); I[0] && (I[0].p = Math.max(I[0].p, this.L - 1e-9)); this.push(); this.sched(); });
     else if (!I[0].tr) { I[0].tr = true; this.sim.defer(() => this.push()); }
     if (this.held()) return; const z = I[I.length - 1]; if (z.p < this.gap - 1e-7) { if (this.L - (I.length - 1) * this.gap >= this.gap - 1e-6) this.e2 = this.sim.after((this.gap - z.p) / this.v + 1e-9, () => { this.adv(); this.notify(); }); }
@@ -372,11 +399,37 @@ class Conveyor extends Node {
   give() { if (!this.avail()) return null; const o = this.I.shift(); this.sched(); this.notify(); return o.it; }
 }
 
+// سير ثابت عليه المنتج وله تأخير بداية أو تسارع: كل وقفة بتكلفه وقت لحد ما يرجع لسرعته
+class BeltX extends Conveyor {
+  held() { return !!this.lag || super.held(); }
+  push() {
+    this.adv(); if (this.stop || this.dn || this.lag) return; const I = this.I; if (!I.length || I[0].p < this.L - 1e-6) return;
+    if (!this.emit(I[0].it)) { I[0].tr = true; this.blk = true; return; } I.shift();
+    if (this.blk) { this.blk = false; this.lag = this.sim.after(lagOf(this.p, this.v), () => { this.adv(); this.lag = null; this.sched(); this.push(); if (this.canTake()) this.notify(); }); return; } this.sched(); if (this.canTake()) this.notify();
+  }
+}
+// سير بيتراكم عليه المنتج بمسافة وقوف وتسارع وتباطؤ وتأخير بداية. الحركة نفسها في belt.js
+class AccX extends Node {
+  init() { const p = this.p; this.K = new ConveyorX(p); this.I = this.K.I; this.v = p.v || .1; this.L = p.L || 1; this.gap = p.pitch || .7; this.cap = this.K.cap; this.acc = true; this.lu = 0; this.st = { work: 0, block: 0, starve: 0, off: 0 }; this.area = 0; this.stop = !this.on(); this.dn = false; if (p.mtbf) this.fail(); }
+  fail() { this.sim.after(draw({ d: 'exp', m: this.p.mtbf * 60 }, this.sim.r), () => { this.adv(); this.dn = true; this.next(); this.sim.after(draw({ d: 'exp', m: this.p.mttr * 60 }, this.sim.r), () => { this.adv(); this.dn = false; this.fail(); this.push(); }); }); }
+  clear() { super.clear(); this.adv(); this.st = { work: 0, block: 0, starve: 0, off: 0, down: 0 }; this.area = 0; }
+  held() { return this.stop || this.dn; }
+  adv() { const dt = this.sim.t - this.lu; if (dt <= 0) return; this.lu = this.sim.t; const I = this.I; this.area += dt * I.length; const k = this.stop ? 'off' : this.dn ? 'down' : !I.length ? 'starve' : I[0].arr ? 'block' : 'work'; this.st[k] = (this.st[k] || 0) + dt; if (!this.held()) this.K.go(dt); }
+  pause() { this.adv(); this.stop = true; this.next(); } resume() { this.adv(); this.stop = false; this.push(); if (this.canTake()) this.notify(); }
+  canTake() { this.adv(); return !this.held() && this.K.open(); }
+  free() { return this.canTake() ? 1 : 0; } level() { return this.I.length; }
+  take(it) { this.adv(); this.K.add(it); this.next(); }
+  next() { if (this.ev) { this.ev.x = true; this.ev = null; } if (this.held()) return; const w = this.K.next(); if (w < Infinity) this.ev = this.sim.after(w + 1e-9, () => { this.ev = null; const o = this.K.open(); this.adv(); this.K.wake(); this.push(); if (!o && this.canTake()) this.notify(); }); }
+  push() { this.adv(); if (this.held()) return; const h = this.I[0]; if (h && h.arr) { if (this.emit(h.it)) { this.K.leave(); if (this.canTake()) this.notify(); } else this.K.block(); } this.next(); }
+  avail() { this.adv(); return !this.held() && this.I.length && this.I[0].arr ? 1 : 0; }
+  give() { if (!this.avail()) return null; const it = this.I[0].it; this.K.leave(); this.next(); if (this.canTake()) this.notify(); return it; }
+}
+
 /* خط شرائح: كل المنتجات ثابتة على سير واحد وبتتحرك مع بعض. لو منتج وصل لآخر محطته وهي لسه ما خلصتش، السير كله بيقف */
 class RigidBelt extends Node {
   init() {
     const p = this.p; this.I = []; this.W = []; this.lu = 0; this.v = p.v || 0.1; this.L = p.L || 1; this.gap = p.pitch || 1; this.acc = false;
-    this.cap = Math.max(1, Math.floor(this.L / this.gap + 1e-6)); this.go = true; this.off = !this.on(); this.H = []; this.outH = false; this.zero();
+    this.cap = Math.max(1, Math.floor(this.L / this.gap + 1e-6)); this.go = true; this.rl = lagOf(p, this.v); this.off = !this.on(); this.H = []; this.outH = false; this.zero();
   }
   zero() { this.st = { work: 0, block: 0, starve: 0, off: 0 }; this.area = 0; this.by = this.W.map(() => ({ slow: 0, miss: 0, down: 0, n: 0 })); this.exit = 0; this.hole = 0; this.stops = 0; }
   clear() { this.adv(); super.clear(); this.zero(); }
@@ -408,7 +461,7 @@ class RigidBelt extends Node {
     const F = []; let j = 0; for (let i = m - 1; i >= 0; i--) { while (j < I.length && I[j].k > i) j++; F[i] = j < I.length && I[j].k === i ? I[j] : null; }
     for (let i = 0; i < m; i++) if (F[i] && !W[i].cur && F[i].p >= this.from(i) - e) W[i].begin(F[i]);
     const H = []; for (let i = 0; i < m; i++) if (F[i] && F[i].k === i && F[i].p >= this.ends[i] - e) { if (!this.H.includes(W[i])) this.by[i].n++; H.push(W[i]); }
-    this.H = H; const go = !H.length && !this.outH; if (go !== this.go) { this.go = go; if (!go) this.stops++; for (const w of W) w.line(go); }
+    this.H = H; let go = !H.length && !this.outH; if (this.rl > 0) { if (go && !this.go && !this.rdy) { if (!this.lagE) this.lagE = this.sim.after(this.rl, () => { this.lagE = null; this.rdy = true; this.check(); this.rdy = false; }); go = false; } else if (!go && this.lagE) { this.lagE.x = true; this.lagE = null; } } if (go !== this.go) { this.go = go; if (!go) this.stops++; for (const w of W) w.line(go); }
     if (!go || !I.length) return; let d = I[0].k === m ? this.L - I[0].p : Infinity;
     for (let i = 0; i < m; i++) { const o = F[i]; if (!o || o.k !== i) continue; const a = this.from(i) - o.p; if (a > e) d = Math.min(d, a); else d = Math.min(d, this.ends[i] - o.p); }
     const z = I[I.length - 1].p; let open = false; if (z < this.gap - e && this.gap - z <= d) { d = this.gap - z; open = true; }
@@ -448,7 +501,7 @@ class Fleet {
   constructor(sim, n) { this.sim = sim; this.id = n.id; this.name = n.name; this.p = n.p; this.cal = n.cal; this.home = [n.x || 0, n.z || 0]; this.V = []; for (let i = 0; i < Math.max(1, n.p.count | 0); i++) this.V.push({ i, x: this.home[0] + i * 1.6, z: this.home[1], busy: false, leg: null, load: [], bt: 0 }); this.Q = []; this.clear(); }
   clear() { this.km0 = 0; this.km1 = 0; this.trips = 0; this.moved = 0; this.waitS = 0; this.onT = 0; for (const v of this.V) { v.bt = 0; v.b0 = this.sim.t; } }
   // par = كام عربية تقدر تحمل من نفس المكان في نفس الوقت (واحدة لو مش مكتوب)
-  ask(l) { const n = l.pend || 0, k = (l.min || 1) * (n + 1); if (n >= (l.par || 1) || l.A.avail() < k || l.B.free() < k) return; l.pend = n + 1; l.tq = this.sim.t; this.Q.push(l); this.sim.defer(() => this.dispatch()); if (l.par > 1) this.sim.defer(() => this.ask(l)); }
+  ask(l) { const n = l.pend || 0, k = (l.min || 1) * (n + 1); if (n >= (l.par || 1) || l.A.avail(l) < k || l.B.free() < k) return; l.pend = n + 1; l.tq = this.sim.t; this.Q.push(l); this.sim.defer(() => this.dispatch()); if (l.par > 1) this.sim.defer(() => this.ask(l)); }
   // الموديل اللي فيه أقسام مرسومة: العربية بتلف في الممرات حوالين الأقسام
   dist(a, b) { const g = this.sim.grid; return g ? g.dist(a, b) : Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]); }
   dispatch() {
@@ -465,7 +518,7 @@ class Fleet {
       this.waitS += this.sim.t - l.tq;
       const want = Math.min(cap, Math.max(1, l.B.free())); l.B.reserved += want;
       this.sim.after((p.load || 0), () => {
-        let g = 0; while (g < want) { if (!l.A.avail()) break; const it = l.A.give(l); if (!it) break; l.A.nOut += it.n; v.load.push(it); g++; }
+        let g = 0; while (g < want) { if (!l.A.avail(l)) break; const it = l.A.give(l); if (!it) break; l.A.nOut += it.n; v.load.push(it); g++; }
         l.B.reserved -= want - g; l.pend--; this.sim.defer(() => this.ask(l)); this.sim.defer(() => l.A.push());
         if (!g) return this.done(v);
         this.trips++;
@@ -507,7 +560,7 @@ function collect(sim) {
     } else if (n.k === 'conveyor') { n.adv(); const on = (n.st.work + n.st.block + n.st.starve + (n.st.down || 0)) || 1; o.s = { work: n.st.work / on, block: n.st.block / on, starve: n.st.starve / on, down: (n.st.down || 0) / on }; o.avg = n.area / (T || 1); o.cap = n.cap; out.wip += n.I.length; if (n.rigid) { o.rigid = 1; o.stops = n.stops / (days || 1); o.hole = n.hole / on; o.exit = n.exit / on; o.by = n.by.map(b => ({ slow: b.slow / on, miss: b.miss / on, down: b.down / on, n: b.n / (days || 1) })); } }
     else if (n.k === 'queue') { n.tick(); const on = days * onSeconds(set, n.cal) || 1; o.avg = n.area / (T || 1); o.max = n.max; o.end = n.q.length; o.wait = n.wn ? n.wsum / n.wn : 0; o.cap = n.p.cap || 0; o.full = n.full / on; o.empty = n.empty / on; out.wip += n.q.length; }
     else if (n.k === 'sink') { o.cnt = n.cnt || 0; }
-    else if (n.k === 'source') { n.tick(); o.back = n.back ? n.back.length : 0; o.mode = n.p.mode; o.inside = n.area / (T || 1); }
+    else if (n.k === 'source') { n.tick(); o.back = n.back ? n.back.length : 0; o.mode = n.p.mode; o.inside = n.area / (T || 1); if (n.M) { o.back = n.M.reduce((a, m) => a + m.B.length, 0); o.mats = n.M.map(m => ({ type: m.type, back: m.B.length, got: m.got / (days || 1) })); } }
     out.nodes[n.id] = o;
   }
   for (const id in sim.fleets) { const f = sim.fleets[id], on = days * onSeconds(set, f.cal) * f.V.length || 1; let b = 0; for (const v of f.V) b += v.bt + (v.busy ? sim.t - Math.max(v.b0, sim.t0) : 0); out.fleets[id] = { name: f.name, n: f.V.length, use: Math.min(1, b / on), km0: f.km0, km1: f.km1, trips: f.trips, moved: f.moved, wait: f.trips ? f.waitS / f.trips : 0, cost: (f.km0 + f.km1) * (f.p.cost || 0), queue: f.Q.length }; }

@@ -1,5 +1,5 @@
 // أشكال المنتجات والأجزاء بمراحل تجميعها. كل مرحلة شبكة جاهزة بتترسم بأعداد كبيرة
-import { Build } from './geo.js';
+import { Build } from './geo.js'; import { TYPES } from './assets.js'; import { getShape, draw3 } from './shape.js';
 const DK = '#3a4047', DK2 = '#2a2f35', GAL = '#b9c0c6', WHT = '#eceeee', CRT = '#c99a62', CRT2 = '#b98850', FOAM = '#f7f7f4', STEEL = '#cfd5d9', GREY = '#9aa1a7';
 const W = .66, D = .66, H = .98; // المقاس على الخط، والارتفاع بالكارتونة
 
@@ -73,6 +73,22 @@ const S = {
 };
 export function palletWood(b, w = 1.2, d = 1) { for (const x of [-1, 0, 1]) b.box('dull', '#a27a4d', .1, .1, d, x * (w / 2 - .05), 0, 0); const n = Math.max(4, Math.round(d / .19)); for (let i = 0; i < n; i++) b.box('dull', '#bb9060', w, .02, .12, 0, .1, -d / 2 + .06 + i * (d - .12) / (n - 1)); }
 export const SHAPES = S;
-const G = {};
-export function itemGeo(shape, stage) { const s = S[shape] || S.box, st = Math.max(0, Math.min(s.n - 1, stage | 0)), k = shape + ':' + st; if (!G[k]) { const b = new Build(); s.f(b, st); G[k] = b.geos(); } return [k, G[k]]; }
-export const shapeSize = n => S[n] || S.box;
+const G = {}; let uid = 0;
+export function itemGeo(shape, stage) { if (shape && shape.key) { const k = shape.key + (shape.own ? '#' + (shape.id || (shape.id = ++uid)) : ''); if (!G[k]) G[k] = shape.make(new Build()).geos(); return [k, G[k]]; } const s = S[shape] || S.box, st = Math.max(0, Math.min(s.n - 1, stage | 0)), k = shape + ':' + st; if (!G[k]) { const b = new Build(); s.f(b, st); G[k] = b.geos(); } return [k, G[k]]; }
+export const shapeSize = n => n && n.sz ? n.sz : S[n] || S.box;
+/* خامة المستخدم: شكل جاهز بمقاسه ولونه، أو شكل من مكتبته */
+export const FORMS = { box: ['كرتونة', 'Carton', { w: .5, d: .4, h: .35, c: '#c99a62' }], crate: ['صندوق', 'Box', { w: .6, d: .4, h: .3, c: '#2b6cb3' }], coil: ['لفة', 'Coil', { w: 1, d: .8, h: 1, c: '#aeb7bd' }], sheet: ['لوح', 'Sheet', { w: 1.2, d: .8, h: .002, c: '#cfd5d9' }], pipe: ['ماسورة', 'Pipe', { w: 1.5, d: .1, h: .1, c: '#8f9aa1' }] };
+const FM = {
+  box(b, w, d, h, c) { b.box('dull', c, w, h, d); b.box('gloss', '#e9dcc0', Math.min(.06, w * .14), .003, d + .002, 0, h, 0); b.box('gloss', '#e9dcc0', Math.min(.06, w * .14), Math.min(.12, h * .35), .003, 0, h - Math.min(.12, h * .35), d / 2 + .001); },
+  crate(b, w, d, h, c) { const t = Math.min(.025, w / 8, d / 8); b.box('paint', c, w, Math.min(.04, h / 3), d); for (const s of [-1, 1]) { b.box('paint', c, w, h, t, 0, 0, s * (d / 2 - t / 2)); b.box('paint', c, t, h, d, s * (w / 2 - t / 2), 0, 0); } b.box('dull', '#8b9399', w - 2.5 * t, h * .55, d - 2.5 * t, 0, h * .08, 0); },
+  coil(b, w, d, h, c) { b.cyl('metal', c, h / 2, d, 0, h / 2, 0, 'z', 36); b.cyl('dull', '#394047', h * .2, d + .008, 0, h / 2, 0, 'z', 24); },
+  sheet(b, w, d, h, c) { b.box('metal', c, w, Math.max(.004, h), d); },
+  pipe(b, w, d, h, c) { b.cyl('metal', c, h / 2, w, 0, h / 2, 0, 'x', 22); b.cyl('dull', '#22282d', h * .38, w + .004, 0, h / 2, 0, 'x', 18); },
+};
+const CG = new Map();
+// الصنف زي ما بيترسم: اسم شكل جاهز، أو {key, sz, geos} لخامة المستخدم
+export function lookOf(t, m) {
+  const q = (m && m.types && m.types[t]) || TYPES[t]; if (!q) return 'box'; const z = q[3], own = typeof q[2] === 'string' && q[2].startsWith('c:') ? getShape(q[2].slice(2)) : null; if (!z && !own) return q[2].startsWith && q[2].startsWith('c:') ? 'box' : q[2];
+  const f = own ? null : FORMS[q[2]]; if (!f && !own) return q[2]; const D = own ? { w: own.sz[0], h: own.sz[1], d: own.sz[2] } : f[2], g = { ...D, ...(z || {}) }, key = `u:${q[2]}|${g.w}|${g.d}|${g.h}|${g.c || ''}`; let L = CG.get(key); if (L && L.own === own) return L;
+  L = { key, own, sz: { n: 1, w: g.w, d: g.d, h: Math.max(.004, g.h) }, make(b) { if (own) draw3(b, own, [g.w, g.h, g.d], z && z.c); else FM[q[2]](b, g.w, g.d, g.h, g.c); return b; } }; CG.set(key, L); return L;
+}

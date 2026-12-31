@@ -1,7 +1,7 @@
 // مجسمات المكتبة: كل دالة بترجع {g: المجموعة, anim(t, state, prog), hold:[أماكن المنتج]}
 import { DECOR } from './decor3d.js';
 import { THREE, Build, MAT, decal, canvasTex } from './geo.js';
-import { palletWood } from './products.js';
+import { palletWood } from './products.js'; import { shapeLook, getShape } from './shape.js';
 const BL = '#7f9db4', LEG = '#6f8ca3', ALU = '#c9d0d5', GR = '#8f989f', DK = '#2b3138', WH = '#e9ecec', CREAM = '#e4dfcf', YE = '#f0c21b', OR = '#ee6c1a', RD = '#c8262c', NAVY = '#24477a', GRN = '#2c7a5b', TOSH = '#dfe3e2', TB = '#3a6ea5';
 const T = {};
 export function initTex() {
@@ -138,6 +138,9 @@ const X = {
   flowrack(p) { const L = p.L || 1.8, W = p.W || 1.3, b = new Build(); for (const i of [-1, 1]) for (const j of [-1, 1]) b.cyl('metal', '#e7e3d2', .016, 1.7, i * L / 2, 0, j * W / 2, 'y', 10); for (let k = 0; k < 3; k++) { const y = .45 + k * .5; for (const j of [-1, 1]) b.cyl('metal', '#e7e3d2', .016, L, 0, y, j * W / 2, 'x', 10); for (let i = 0; i < 6; i++) b.cyl('dull', '#dfe3e3', .014, W, -L / 2 + .15 + i * (L - .3) / 5, y + .02, 0, 'z', 8); } return { g: b.mesh(), dims: [L, W, 1.7], slots: 'rack', n: 3, lh: .5, y0: .48 }; },
   cartpark(p) { return X.area({ ...p, c: '#e8862c' }); },
   dock(p) { const b = new Build(); b.box('paint', '#c9cfce', 5, .02, 7.4, 0, 0, 0); b.box('dull', DK, 2.4, .35, 6.6, 0, .55, 0); b.box('paint', '#f3f5f5', 2.45, 2.5, 6.6, 0, .9, 0); b.box('paint', '#1f55a5', 2.46, .5, 6.61, 0, 1.6, 0); for (const z of [-2.4, -1.2, 2.3]) for (const s of [-1, 1]) b.cyl('dull', '#1d2023', .48, .3, s * 1.05, .48, z, 'x', 24); b.box('paint', '#1f55a5', 2.3, 2, 1.7, 0, .7, 4.2); b.box('glass', '#1d2a36', 2.1, .8, .02, 0, 1.75, 5.06); b.cyl('dull', '#1d2023', .48, 2.4, 0, .48, 4.3, 'x', 24); return { g: b.mesh(), dims: [3, 8, 3.4], beacon: [0, 3.6, 0] }; },
+  // توريد بخامات المستخدم: مكان لكل خامة، والقطع نفسها بتترسم من حالة المحاكاة
+  supplyM(p) { const b = new Build(), k = p.names.length, D = 2.2, W = k * D; zone(b, 2.6, W, '#1f9d6b'); for (let i = 1; i < k; i++) b.box('floorpaint', '#1f9d6b', 2.6, .004, .05, 0, 0, -W / 2 + i * D); const g = b.mesh(); p.names.forEach((n, i) => { const m = decal(n, 2.1, .3, 'none', '#14684a', 512); m.rotation.x = -Math.PI / 2; m.position.set(0, .012, -W / 2 + (i + 1) * D - .2); g.add(m); }); return { g, dims: [2.6, W, .9], bays: p.names.map((_, i) => -W / 2 + (i + .5) * D - .12), beacon: [1, 1.2, 1] }; },
+  custom: p => shapeLook(p),
   supply(p) { const b = new Build(); zone(b, 2.2, 2.2, '#1f9d6b'); palletWood(b, 1.2, 1); b.box('dull', '#c99a62', 1.1, .7, .9, 0, .13, 0); b.box('gloss', '#e9dcc0', 1.1, .003, .06, 0, .83, 0); return { g: b.mesh(), dims: [2.2, 2.2, .9], beacon: [1, 1.2, 1] }; },
   crewpt(p) { const b = new Build(); zone(b, 1.4, 1.2, '#8f57c9'); b.box('paint', WH, 1, .6, .02, 0, 1.2, -.5); for (const s of [-1, 1]) b.box('metal', ALU, .04, 1.8, .04, s * .48, 0, -.5); return { g: b.mesh(), dims: [1.4, 1.2, 1.8] }; },
   fleetpt(p) { const b = new Build(); const n = Math.max(1, p.count || 1); zone(b, 1.6 * n + .4, 2.8, '#e8862c'); return { g: b.mesh(), dims: [1.6 * n, 2.8, .1], ox: .8 * (n - 1) }; },
@@ -171,6 +174,6 @@ export function manGeo(pose) {
   const a = pose === 0 ? [[-.1, 1.0, .24], [.1, 1.0, .24]] : pose === 1 ? [[-.14, 1.12, .42], [.12, 1.02, .4]] : pose === 2 ? [[-.1, 1.0, .42], [.16, 1.2, .4]] : [[-.25, .86, .16], [.25, .86, -.12]]; for (const [i, s] of [[0, -1], [1, 1]]) { const e = [s * .27, 1.1, pose === 3 ? a[i][2] * .3 : a[i][2] * .32]; b.sph('dull', J, .078, s * .2, 1.37, 0); b.bar('dull', J, .056, [s * .205, 1.36, 0], e, 10); b.sph('dull', J, .054, ...e); b.bar('dull', '#cfd5da', .064, [s * .225, 1.28, e[2] * .3], [s * .235, 1.245, e[2] * .43], 10); b.bar('dull', J, .046, e, a[i], 10); b.sph('dull', SK, .046, ...a[i]); } return b;
 }
 export const manMesh = p => manGeo(p).mesh();
-export function build(look, p) { if (look.startsWith('conv:')) return conveyor(p, look.slice(5)); if (look === 'd:parkfork') return { g: vehicle('forklift'), dims: [2.6, 1.3, 2.2] }; const f = look.startsWith('d:') ? DECOR[look.slice(2)] : M[look] || X[look]; return f ? f(p) : M.bench(p); }
+export function build(look, p) { if (p.shape && look !== 'custom' && getShape(p.shape)) return shapeLook(p); if (look.startsWith('conv:')) return conveyor(p, look.slice(5)); if (look === 'd:parkfork') return { g: vehicle('forklift'), dims: [2.6, 1.3, 2.2] }; const f = look.startsWith('d:') ? DECOR[look.slice(2)] : M[look] || X[look]; return f ? f(p) : M.bench(p); }
 export const LOOKS = { ...M, ...X };
 export { T as TEX, MAT };

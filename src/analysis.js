@@ -11,12 +11,14 @@ export const nameOf = (m, id) => { const { n, st } = nodeOf(m, id); return !n ? 
 /* تعديل على نسخة من الموديل: ops = [{id, k, v}] و id ممكن يكون محطة جوه خط (n5/s3). ممكن كمان {set, v} للإعدادات و{link, k, v} للوصلات و{id, job, k, v} لأمر حقن و{id, task, v} لعملية جوه محطة */
 export const sum = (L, f = x => x) => L.reduce((a, x) => a + f(x), 0);
 export function setTime(p, v) { const a = mean(p.time), b = mean(v); p.time = v; if (p.tasks && p.tasks.length && a > 0 && b > 0) p.tasks = p.tasks.map(q => ({ ...q, time: +(q.time * b / a).toFixed(3) })); if (p.tb && a > 0) p.tb = Object.fromEntries(Object.entries(p.tb).map(([k, x]) => [k, scaleDist(x, b / a)])); }
+// توريد أسرع 25%: كل الخامات اللي بتوصل عنده
+const faster = (id, p) => [{ id, k: 'every', v: scaleDist(p.every, .8) }, ...(p.mode === 'rate' && p.more || []).map((x, mat) => ({ id, mat, k: 'every', v: scaleDist(x.every, .8) }))];
 export function apply(m, ops) {
   const q = clone(m);
   for (const o of ops) {
     if (o.set) { if (o.set === 'brk') q.settings.breaks = [{ at: 4, ...((q.settings.breaks || [])[0] || {}), min: o.v }, ...(q.settings.breaks || []).slice(1)]; else q.settings[o.set] = o.v; continue; } if (o.link) { const l = q.links.find(x => x.id === o.link); if (l) l[o.k] = o.v; continue; }
     const { n, st } = nodeOf(q, o.id); if (!n) continue; const p = st || n.p;
-    if (o.k === 'job') { const from = p.jobs.splice(o.j, 1)[0]; const T = q.nodes.find(x => x.id === o.to); if (from && T) { T.p.jobs.push(from); reroute(q, n, T, from.type); } } else if (o.job != null) { if (p.jobs && p.jobs[o.job]) p.jobs[o.job] = { ...p.jobs[o.job], [o.k]: o.v }; }
+    if (o.k === 'job') { const from = p.jobs.splice(o.j, 1)[0]; const T = q.nodes.find(x => x.id === o.to); if (from && T) { T.p.jobs.push(from); reroute(q, n, T, from.type); } } else if (o.mat != null) { if (p.more && p.more[o.mat]) { const z = p.more[o.mat] = { ...p.more[o.mat], [o.k]: o.v }; if (o.v == null) delete z[o.k]; } } else if (o.job != null) { if (p.jobs && p.jobs[o.job]) p.jobs[o.job] = { ...p.jobs[o.job], [o.k]: o.v }; }
     else if (o.task != null) { if (p.tasks && p.tasks[o.task]) { const a = sum(p.tasks, x => x.time); p.tasks = p.tasks.map((x, i) => i === o.task ? { ...x, time: o.v } : x); const b = sum(p.tasks, x => x.time); if (a > 0) p.time = typeof p.time === 'number' ? b : scaleDist(p.time, b / a); } }
     else if (o.k === 'time') setTime(p, o.v); else p[o.k] = o.v;
   }
@@ -48,7 +50,7 @@ function path(m, R, id) { if (!id) return null; const out = []; let cur = String
 export function relief(m, id) {
   const { n, st } = nodeOf(m, id); if (!n) return null; const p = st || n.p;
   if (n.k === 'fleet') return [{ id, k: 'v0', v: (p.v0 || p.v || 1) * 1.25 }, { id, k: 'v1', v: (p.v1 || p.v || 1) * 1.25 }, { id, k: 'load', v: (p.load || 0) * .8 }, { id, k: 'unload', v: (p.unload || 0) * .8 }]; if (n.k === 'crew') return [{ id, k: 'count', v: (p.count | 0) + 1 }];
-  if (n.k === 'conveyor' || (n.k === 'line' && !st)) return [{ id, k: 'v', v: (p.v || .1) * 1.25 }]; if (n.k === 'source') return [...(p.every ? [{ id, k: 'every', v: scaleDist(p.every, .8) }] : []), ...(p.perDay ? [{ id, k: 'perDay', v: Math.round(p.perDay * 1.25) }] : []), ...(p.wip ? [{ id, k: 'wip', v: Math.ceil(p.wip * 1.25) }] : [])];
+  if (n.k === 'conveyor' || (n.k === 'line' && !st)) return [{ id, k: 'v', v: (p.v || .1) * 1.25 }]; if (n.k === 'source') return [...(p.every ? faster(id, p) : []), ...(p.perDay ? [{ id, k: 'perDay', v: Math.round(p.perDay * 1.25) }] : []), ...(p.wip ? [{ id, k: 'wip', v: Math.ceil(p.wip * 1.25) }] : [])];
   return p.jobs ? [{ id, k: 'jobs', v: p.jobs.map(j => ({ ...j, ct: j.ct * .8 })) }] : [{ id, k: 'time', v: scaleDist(p.time, .8) }];
 }
 const kindAt = (m, R, id) => { const { n } = nodeOf(m, id), o = R.nodes[id]; if (!n) return 'slow'; if (n.k === 'fleet') return 'fleet'; if (n.k === 'crew') return 'op'; if (id === n.id && (n.k === 'conveyor' || n.k === 'line')) return 'belt'; if (n.k === 'source') return 'supply'; return o && o.s ? o.s.setup > (n.p.jobs ? .12 : .2) ? 'setup' : o.s.down > .25 ? 'down' : 'slow' : 'slow'; };
@@ -124,7 +126,7 @@ export function fixes(m, R, cause, en) {
   if (!cause) return []; const t = (a, b) => en ? b : a, F = [], { n, st } = nodeOf(m, cause.id); if (!n) return []; const p = st || n.p, nm = st ? st.name : n.name, id = cause.id, add = (key, label, ops, cost) => F.push({ key, label, ops, cost, at: id });
   if (n.k === 'fleet') { add('count', t(`زيادة ${nm} واحد`, `One more: ${nm}`), [{ id, k: 'count', v: (n.p.count | 0) + 1 }], 2); add('cap', t(`مضاعفة حمولة ${nm}`, `Double the load of ${nm}`), [{ id, k: 'cap', v: n.p.cap * 2 }], 1); add('load', t(`تقليل زمن التحميل والتنزيل للنص: ${nm}`, `Halve loading and unloading: ${nm}`), [{ id, k: 'load', v: n.p.load / 2 }, { id, k: 'unload', v: n.p.unload / 2 }], 1); return F; }
   if (cause.kind === 'belt') { add('v', t(`زيادة سرعة ${nm} 25%`, `Run ${nm} 25% faster`), [{ id: n.id, k: 'v', v: n.p.v * 1.25 }], 1); return F; }
-  if (cause.kind === 'supply') { if (n.p.every) add('every', t(`توريد أسرع 25%: ${nm}`, `25% faster supply: ${nm}`), [{ id, k: 'every', v: scaleDist(n.p.every, .8) }], 1); if (n.p.perDay) add('perDay', t(`زيادة كمية التوريد 25%: ${nm}`, `25% more supply: ${nm}`), [{ id, k: 'perDay', v: Math.round(n.p.perDay * 1.25) }], 1); return F; }
+  if (cause.kind === 'supply') { if (n.p.every) add('every', t(`توريد أسرع 25%: ${nm}`, `25% faster supply: ${nm}`), faster(id, n.p), 1); if (n.p.perDay) add('perDay', t(`زيادة كمية التوريد 25%: ${nm}`, `25% more supply: ${nm}`), [{ id, k: 'perDay', v: Math.round(n.p.perDay * 1.25) }], 1); return F; }
   if ((n.k !== 'station' && !st) || cause.kind === 'demand') return F;
   if (p.crew && cause.kind === 'op') { const c = m.nodes.find(x => x.id === p.crew); if (c) add('crew', t(`زيادة عامل في ${c.name}`, `One more person in ${c.name}`), [{ id: c.id, k: 'count', v: (c.p.count | 0) + 1 }], 1); }
   if (p.jobs) {

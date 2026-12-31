@@ -18,7 +18,7 @@ const V3 = THREE.Vector3;
 export class Hall {
   constructor(v) { this.v = v; this.g = new THREE.Group(); v.sc.add(this.g); this.envs = {}; this.W = []; this.key = ''; const s = this.sky = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 20), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })); s.renderOrder = -10; s.frustumCulled = false; v.sc.add(s); this.q = 2; }
   env(m) { return m.env = { ...DEFENV, ...(m.env || {}) }; }
-  bounds() { const b = new THREE.Box3(), t = new THREE.Box3(); for (const [, e] of this.v.E) if (!e.yard) b.union(t.setFromObject(e.hit)); if (b.isEmpty()) b.set(new V3(-9, 0, -6), new V3(9, 3, 6)); return b; }
+  bounds() { const b = new THREE.Box3(), t = new THREE.Box3(); for (const [, e] of this.v.E) if (!e.yard) b.union(t.setFromObject(e.hit)); if (this.v.cadB && !this.v.cadB.isEmpty()) b.union(this.v.cadB); if (b.isEmpty()) b.set(new V3(-9, 0, -6), new V3(9, 3, 6)); return b; }
   // بنبني من جديد بس لو المقاس أو الشكل اتغير
   build(m, force) {
     const E = this.env(m), b = this.bounds(), mg = E.margin, s = 3, x0 = Math.floor((b.min.x - mg) / s) * s, x1 = Math.ceil((b.max.x + mg) / s) * s, z0 = Math.floor((b.min.z - mg) / s) * s, z1 = Math.ceil((b.max.z + mg) / s) * s, k = JSON.stringify([x0, x1, z0, z1, E, this.q]); if (k === this.key && !force) return; this.key = k; this.box = { x0, x1, z0, z1 }; this.E = E;

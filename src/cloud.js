@@ -81,4 +81,6 @@ export async function cloudStore(me) {
   };
   return st;
 }
+// أشكال المستخدمين: كل شكل صف لوحده. الكل بيقرا، والأدمن بيضيف
+export const shapeStore = me => ({ async load() { const { data, error } = await sb.from('app_data').select('key, data').like('key', 'shape:%').limit(300); if (error) throw error; return (data || []).map(r => [r.key.slice(6), r.data]); }, async save(id, s) { if (me.role !== 'admin') return false; const { error } = await sb.from('app_data').upsert({ key: 'shape:' + id, data: s }, { onConflict: 'key' }); if (error) { console.warn(error); return false; } return true; } });
 export async function library() { const { data, error } = await sb.from('app_data').select('data').eq('key', 'library').maybeSingle(); if (error) { console.warn(error); return null; } return data && data.data; }
