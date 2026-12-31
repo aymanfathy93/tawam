@@ -1,5 +1,6 @@
 // محرك محاكاة الأحداث المتقطعة: مستقل تماما عن الرسم، بيشتغل في المتصفح وفي Worker وفي Node
 // Discrete-event simulation engine. Time unit = second. No DOM, no drawing.
+import { gridOf } from './paths.js';
 
 export function rng(seed) {
   let a = (seed * 2654435761) >>> 0 || 1;
@@ -79,7 +80,7 @@ export function compile(model) {
   }
   for (const l of model.links) {
     const A = map[l.a], B = map[l.b]; if (!A || !B) continue;
-    L.push({ id: l.id, a: l.sa != null && A.st[l.sa] ? A.st[l.sa] : A.out, b: l.st != null && B.st[l.st] ? B.st[l.st] : B.in, qty: l.qty || 1, w: l.w, cap: l.cap, role: l.role, types: l.types, via: l.via, min: l.min, dist: l.dist, main: l.main, ua: l.a, ub: l.b });
+    L.push({ id: l.id, a: l.sa != null && A.st[l.sa] ? A.st[l.sa] : A.out, b: l.st != null && B.st[l.st] ? B.st[l.st] : B.in, qty: l.qty || 1, w: l.w, cap: l.cap, role: l.role, types: l.types, via: l.via, min: l.min, par: l.par, dist: l.dist, main: l.main, ua: l.a, ub: l.b });
   }
   return { N, L, map };
 }
@@ -89,7 +90,7 @@ export class Sim {
   constructor(model, seed = 1) {
     this.model = model; this.t = 0; this.seq = 0; this.H = new Heap(); this.r = rng(seed); this.q = []; this.iid = 0; this.events = 0; this.t0 = 0;
     const { N, L, map } = compile(model); this.map = map;
-    this.nodes = {}; this.list = []; this.fleets = {}; this.crews = {};
+    this.nodes = {}; this.list = []; this.fleets = {}; this.crews = {}; this.grid = gridOf(model);
     for (const n of N) if (n.k === 'fleet') this.fleets[n.id] = new Fleet(this, n);
     for (const n of N) if (n.k === 'crew') this.crews[n.id] = new Crew(this, n);
     for (const n of N) { const C = n.rigid ? RigidBelt : n.belt ? BeltStation : KINDS[n.k]; if (!C) continue; const o = new C(this, n); this.nodes[n.id] = o; this.list.push(o); }
@@ -155,7 +156,7 @@ export const onSeconds = (s, c) => calendars(s)[c || 'shift'].win.reduce((a, [x,
 
 // وقت الوردية اللي عدى من البداية لحد اللحظة t
 const onTime = (win, t, w = 7) => { const D = Math.floor(t / DAY), d = Math.floor(D / 7) * w + Math.min(D % 7, w), x = D % 7 < w ? t - D * DAY : 0; let day = 0, r = 0; for (const [a, b] of win) { day += b - a; r += Math.max(0, Math.min(x, b) - a); } return d * day + r; };
-class Item { constructor(sim, type) { this.id = ++sim.iid; this.type = type; this.t0 = sim.t; this.stage = 0; this.va = 0; this.n = 1; this.bad = false; } }
+class Item { constructor(sim, type, n) { this.id = ++sim.iid; this.type = type; this.t0 = sim.t; this.stage = 0; this.va = 0; this.n = n || 1; this.bad = false; } }
 
 // القطعة خرجت من الخط أو اتركبت في غيرها: في نظام السحب ده إذن بدخول واحدة جديدة
 const gone = it => { const s = it.src; if (!s) return; it.src = null; s.tick(); s.inside--; if (s.p.wip > 0) s.sim.defer(() => s.push()); };
@@ -210,7 +211,7 @@ class Source extends Node {
   }
   allowed() { const d = Math.floor(this.sim.t / DAY); if (d !== this.day) { this.day = d; this.made = 0; } return !this.p.perDay || this.made < this.p.perDay; }
   start() { if (this.p.mode === 'rate') this.arrive(); else this.push(); }
-  arrive() { this.ev = this.sim.after(draw(this.p.every, this.sim.r), () => { if (this.on() && this.allowed()) { const n = this.p.batch || 1; for (let i = 0; i < n; i++) { const it = new Item(this.sim, this.type()); this.kn++; this.made++; this.back.push(it); } } this.push(); this.arrive(); }); }
+  arrive() { this.ev = this.sim.after(draw(this.p.every, this.sim.r), () => { if (this.on() && this.allowed()) { const n = this.p.batch || 1; for (let i = 0; i < n; i++) { const it = new Item(this.sim, this.type(), this.p.lot); this.kn++; this.made++; this.back.push(it); } } this.push(); this.arrive(); }); }
   resume() { this.push(); }
   push() {
     if (!this.on()) return;
@@ -218,14 +219,14 @@ class Source extends Node {
     let g = 0;
     while (g++ < 5000) {
       if (this.full()) return;
-      if (!this.hold) { if (!this.allowed()) { const d = Math.floor(this.sim.t / DAY) + 1; if (this.nextDay !== d) { this.nextDay = d; this.sim.at(d * DAY + 1e-3, () => this.push()); } return; } this.hold = new Item(this.sim, this.type()); }
+      if (!this.hold) { if (!this.allowed()) { const d = Math.floor(this.sim.t / DAY) + 1; if (this.nextDay !== d) { this.nextDay = d; this.sim.at(d * DAY + 1e-3, () => this.push()); } return; } this.hold = new Item(this.sim, this.type(), this.p.lot); }
       this.hold.t0 = this.sim.t; const it = this.hold; this.enter(it);
       if (!this.emit(it)) { it.src = null; this.inside--; return; }
       this.hold = null; this.kn++; this.made++;
     }
   }
   avail() { const c = this.p.wip > 0 ? Math.max(0, this.p.wip - this.inside) : 1e9; return this.p.mode === 'rate' ? Math.min(c, this.back.length) : c; }
-  give() { if (this.full()) return null; if (this.p.mode === 'rate') { const it = this.back.shift(); if (it) this.enter(it); return it; } if (!this.allowed()) return null; const it = this.hold || new Item(this.sim, this.type()); this.hold = null; it.t0 = this.sim.t; this.enter(it); this.kn++; this.made++; return it; }
+  give() { if (this.full()) return null; if (this.p.mode === 'rate') { const it = this.back.shift(); if (it) this.enter(it); return it; } if (!this.allowed()) return null; const it = this.hold || new Item(this.sim, this.type(), this.p.lot); this.hold = null; it.t0 = this.sim.t; this.enter(it); this.kn++; this.made++; return it; }
 }
 
 /* مخزن أو منطقة انتظار */
@@ -446,8 +447,10 @@ class Sink extends Node {
 class Fleet {
   constructor(sim, n) { this.sim = sim; this.id = n.id; this.name = n.name; this.p = n.p; this.cal = n.cal; this.home = [n.x || 0, n.z || 0]; this.V = []; for (let i = 0; i < Math.max(1, n.p.count | 0); i++) this.V.push({ i, x: this.home[0] + i * 1.6, z: this.home[1], busy: false, leg: null, load: [], bt: 0 }); this.Q = []; this.clear(); }
   clear() { this.km0 = 0; this.km1 = 0; this.trips = 0; this.moved = 0; this.waitS = 0; this.onT = 0; for (const v of this.V) { v.bt = 0; v.b0 = this.sim.t; } }
-  ask(l) { if (l.pend) return; if (l.A.avail() < (l.min || 1)) return; if (l.B.free() < (l.min || 1)) { return; } l.pend = true; l.tq = this.sim.t; this.Q.push(l); this.sim.defer(() => this.dispatch()); }
-  dist(a, b) { return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]); }
+  // par = كام عربية تقدر تحمل من نفس المكان في نفس الوقت (واحدة لو مش مكتوب)
+  ask(l) { const n = l.pend || 0, k = (l.min || 1) * (n + 1); if (n >= (l.par || 1) || l.A.avail() < k || l.B.free() < k) return; l.pend = n + 1; l.tq = this.sim.t; this.Q.push(l); this.sim.defer(() => this.dispatch()); if (l.par > 1) this.sim.defer(() => this.ask(l)); }
+  // الموديل اللي فيه أقسام مرسومة: العربية بتلف في الممرات حوالين الأقسام
+  dist(a, b) { const g = this.sim.grid; return g ? g.dist(a, b) : Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]); }
   dispatch() {
     if (!this.sim.isOn(this.cal)) return;
     while (this.Q.length) {
@@ -455,7 +458,7 @@ class Fleet {
       const P = [l.A.x, l.A.z]; fr.sort((a, b) => this.dist([a.x, a.z], P) - this.dist([b.x, b.z], P)); this.trip(fr[0], l);
     }
   }
-  move(v, to, sp, loaded, d, cb) { const j = (this.p.jam || 0) / 100, t = d / Math.max(sp, 0.01) * (1 + j * this.sim.moving); this.sim.moving++; v.leg = { x0: v.x, z0: v.z, x1: to[0], z1: to[1], t0: this.sim.t, t1: this.sim.t + t, loaded }; loaded ? (this.km1 += d / 1000) : (this.km0 += d / 1000); this.sim.after(t, () => { this.sim.moving--; v.x = to[0]; v.z = to[1]; v.leg = null; cb(); }); }
+  move(v, to, sp, loaded, d, cb) { const j = (this.p.jam || 0) / 100, t = d / Math.max(sp, 0.01) * (1 + j * this.sim.moving); this.sim.moving++; v.leg = { x0: v.x, z0: v.z, x1: to[0], z1: to[1], t0: this.sim.t, t1: this.sim.t + t, loaded }; if (this.sim.grid) v.leg.g = this.sim.grid; loaded ? (this.km1 += d / 1000) : (this.km0 += d / 1000); this.sim.after(t, () => { this.sim.moving--; v.x = to[0]; v.z = to[1]; v.leg = null; cb(); }); }
   trip(v, l) {
     const p = this.p; v.busy = true; v.b0 = this.sim.t; const A = [l.A.x, l.A.z], B = [l.B.x, l.B.z], cap = l.cap || p.cap || 1;
     this.move(v, A, p.v0 || p.v || 1, false, this.dist([v.x, v.z], A), () => {
@@ -463,7 +466,7 @@ class Fleet {
       const want = Math.min(cap, Math.max(1, l.B.free())); l.B.reserved += want;
       this.sim.after((p.load || 0), () => {
         let g = 0; while (g < want) { if (!l.A.avail()) break; const it = l.A.give(l); if (!it) break; l.A.nOut += it.n; v.load.push(it); g++; }
-        l.B.reserved -= want - g; l.pend = false; this.sim.defer(() => this.ask(l)); this.sim.defer(() => l.A.push());
+        l.B.reserved -= want - g; l.pend--; this.sim.defer(() => this.ask(l)); this.sim.defer(() => l.A.push());
         if (!g) return this.done(v);
         this.trips++;
         this.move(v, B, p.v1 || p.v || 1, true, l.dist || this.dist(A, B), () => this.sim.after((p.unload || 0), () => this.drop(v, l)));

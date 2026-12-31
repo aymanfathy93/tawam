@@ -1,6 +1,6 @@
 // الحسابات اللي بتتعمل في الخلفية، بنفس الأسماء في الـ Worker وفي الصفحة لو الـ Worker مش متاح
-import { experiment } from './engine.js'; import { auto, neck } from './analysis.js'; import { what, doe, pull, spread, future } from './what.js';
-export const JOBS = { run: (a, say) => experiment(a.m, { ...a.o, log: true }), auto: (a, say) => auto(a.m, a.R, { ...a.o, say }), neck: (a, say) => neck(a.m, a.R, { ...a.o, say }), spread: (a, say) => spread(a.m, a.R, { ...a.o, say }), pull: (a, say) => pull(a.m, a.R, { ...a.o, say }), what: (a, say) => what(a.m, { ...a.o, say }), doe: (a, say) => doe(a.m, { ...a.o, say }), future: a => future(a.m, a.o.ops) };
+import { experiment } from './engine.js'; import { auto, neck } from './analysis.js'; import { what, doe, pull, spread, future } from './what.js'; import { compare } from './slpcmp.js';
+export const JOBS = { run: (a, say) => experiment(a.m, { ...a.o, log: true }), auto: (a, say) => auto(a.m, a.R, { ...a.o, say }), neck: (a, say) => neck(a.m, a.R, { ...a.o, say }), spread: (a, say) => spread(a.m, a.R, { ...a.o, say }), pull: (a, say) => pull(a.m, a.R, { ...a.o, say }), what: (a, say) => what(a.m, { ...a.o, say }), doe: (a, say) => doe(a.m, { ...a.o, say }), future: a => future(a.m, a.o.ops), slp: (a, say) => compare(a.m, { ...a.o, say }) };
 // خط حساب: طلب ورا طلب، وممكن يتلغي كله من غير ما يأثر على غيره
 export function lane() {
   let W, id = 0, cb = {};

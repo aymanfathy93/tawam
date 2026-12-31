@@ -1,9 +1,13 @@
 // شاشة السيناريوهات: غير أي رقم وشوف كل مؤشر قبل وبعد. الموديل نفسه ما بيتغيرش غير لما المستخدم يطبق
-import { esc, ea, fx, pc, tip } from './charts.js'; import * as A from './analysis.js'; import * as W from './what.js'; import { lane } from './jobs.js'; import { verdict, NEED } from './money.js'; import { SRC } from './assets.js';
+import { esc, ea, fx, pc, tip } from './charts.js'; import * as A from './analysis.js'; import * as W from './what.js'; import { lane } from './jobs.js'; import { verdict, NEED } from './money.js'; import { SRC } from './assets.js'; import * as SLPU from './slpui.js';
 let C, L = lane(), deb, seq = 0; const t = (a, b) => C.t(a, b), en = () => C.S.en, two = p => p ? p[en() ? 1 : 0] : '';
-const fresh = () => ({ E: {}, g: '', q: '', ln: '', nul: false, max: 60, sub: 'play', r: null, base: null, busy: 0, axes: [], doe: null, pick: 0, name: '', extra: '', from: null });
+const fresh = () => ({ E: {}, g: '', q: '', ln: '', nul: false, max: 60, sub: '', r: null, base: null, busy: 0, axes: [], doe: null, pick: 0, name: '', extra: '', from: null });
 export const init = c => { C = c; };
-export const st = () => C.S.sc || (C.S.sc = fresh());
+export const st = () => { const s = C.S.sc || (C.S.sc = fresh()); if (!s.sub) s.sub = alts() ? 'alt' : 'play'; else if (s.sub === 'alt' && !alts()) s.sub = 'play'; return s; };
+// بدائل ملف SLP: النتيجة بتتحسب مرة، وتغيير الترتيب المعروض مش بيلغيها
+const alts = () => { const q = C.S.m && C.S.m.slp; return !!q && q.plans.length > 1; }, LA = lane(); export const altOn = () => alts() && st().sub === 'alt'; export const toAlt = () => { st().sub = 'alt'; };
+const MOVE = ['L', 'W', 'u', 'poly', 'ais', 'gates', 'hid'], altKey = m => JSON.stringify([m.slp.plans, m.nodes.map(n => [n.id, n.name, n.p.sr ? Object.fromEntries(Object.entries(n.p).filter(([k]) => !MOVE.includes(k))) : [n.p, n.x, n.z]]), m.links, Object.fromEntries(Object.entries(m.settings).filter(x => !MK.includes(x[0])))]);
+function altRun() { const S = C.S, m = S.m, key = altKey(m), A0 = S.alt; if (A0 && A0.key === key) return A0; LA.stop(); const o = S.alt = { key, p: 0 }; LA.ask('slp', { m: A.clone(m), o: {} }, p => { if (S.alt !== o) return; o.p = p; const b = document.querySelector('#altb'); if (b) b.style.width = Math.round(p * 100) + '%'; }).then(r => { o.r = r; if (S.alt === o) C.page(); }, e => { o.e = e.message; if (S.alt === o) C.page(); }); return o; }
 // الموديل اتغير: الأساس القديم مالوش لازمة، والتعديلات اللي خاناتها لسه موجودة بتفضل
 export function reset(all) { L.stop(); clearTimeout(deb); seq++; const s = C.S.sc; if (!s) return; if (all) { C.S.sc = fresh(); return; } s.base = null; s.r = null; s.doe = null; s.busy = 0; s.P = null; const K = new Set(P().map(p => p.key)); for (const k in s.E) if (!K.has(k)) delete s.E[k]; s.axes = s.axes.filter(a => K.has(a.key)); }
 export const P = () => { const s = st(); if (!s.P || s.Pm !== C.S.m) { s.P = W.params(C.S.m); s.Pm = C.S.m; } return s.P; };
@@ -23,9 +27,12 @@ export function run() {
 function setV(key, v) { const s = st(), p = P().find(x => x.key === key); if (!p) return; if (v == null || v === '' || !isFinite(v)) delete s.E[key]; else { v = clampP(p, +v); if (p.v != null && Math.abs(v - p.v) < 1e-9) delete s.E[key]; else s.E[key] = +(+v).toFixed(4); } run(); }
 /* ---------- الشاشة ---------- */
 export function page(S) {
-  const s = st(); if (!S.R) return `<div class="cd"><div class="bz"><span>${S.err ? esc(S.err) : t('بيحسب النتايج', 'Calculating')}</span><div class="pr"><i style="width:35%"></i></div></div></div>`; if (!s.r && !s.busy) setTimeout(run, 0);
-  const T = [['play', t('قبل وبعد', 'Before and after')], ['doe', t('جدول التجارب', 'Experiment table')], ['cmp', `${t('السيناريوهات المحفوظة', 'Saved scenarios')}${S.scen.length ? ` (${S.scen.length})` : ''}`]];
-  return `<div class="sxh"><h2>${s.sub === 'play' ? t('عاوز تغير إيه؟', 'What do you want to change?') : s.sub === 'doe' ? t('عاوز تجرب أنهي أرقام؟', 'Which numbers do you want to try?') : t('السيناريوهات المحفوظة', 'Saved scenarios')}</h2><div class="chs">${T.map(([k, n]) => `<button data-sx="sub:${k}" id="sx${k}" class="${s.sub === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>` + (s.sub === 'play' ? play(S, s) : s.sub === 'doe' ? doe(S, s) : saved(S, s));
+  const s = st(); if (s.sub !== 'alt' && !S.R) return head(S, s) + `<div class="cd"><div class="bz"><span>${S.err ? esc(S.err) : t('بيحسب النتايج', 'Calculating')}</span><div class="pr"><i style="width:35%"></i></div></div></div>`; if (s.sub === 'alt') { const o = altRun(); return head(S, s) + SLPU.page(S, t, o.r, o); } if (!s.r && !s.busy) setTimeout(run, 0);
+  return head(S, s) + (s.sub === 'play' ? play(S, s) : s.sub === 'doe' ? doe(S, s) : saved(S, s));
+}
+function head(S, s) {
+  const T = [...(alts() ? [['alt', t('البدائل', 'Alternatives')]] : []), ['play', t('قبل وبعد', 'Before and after')], ['doe', t('جدول التجارب', 'Experiment table')], ['cmp', `${t('السيناريوهات المحفوظة', 'Saved scenarios')}${S.scen.length ? ` (${S.scen.length})` : ''}`]];
+  return `<div class="sxh"><h2>${s.sub === 'alt' ? t('بدائل الـ Layout جنب بعض', 'Layout alternatives side by side') : s.sub === 'play' ? t('عاوز تغير إيه؟', 'What do you want to change?') : s.sub === 'doe' ? t('عاوز تجرب أنهي أرقام؟', 'Which numbers do you want to try?') : t('السيناريوهات المحفوظة', 'Saved scenarios')}</h2><div class="chs">${T.map(([k, n]) => `<button data-sx="sub:${k}" id="sx${k}" class="${s.sub === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>`;
 }
 function picker(S, s) {
   const all = P(), LN = [...new Map(S.m.nodes.filter(n => n.k === 'line').map(n => [n.id, n.name]))], cnt = g => all.filter(p => p.g === g && p.v != null).length, w = nz(s.q).split(/\s+/).filter(Boolean); let h = `<div class="cd sxp"><div class="sxq"><input type="search" id="sxq" value="${ea(s.q)}" placeholder="${t('ابحث: محطة، ماكينة، سرعة، وردية', 'Search: station, machine, speed, shift')}" aria-label="${t('ابحث', 'Search')}"></div>`;
